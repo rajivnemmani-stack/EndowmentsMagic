@@ -4,9 +4,9 @@ import { mkdirSync } from "node:fs";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { and, eq, isNull } from "drizzle-orm";
 import { hashPassword } from "@/lib/password";
-import { SEED_USERS, SYSTEM_ROLES } from "@/lib/permissions";
+import { ALL_PERMISSIONS, SEED_USERS, SYSTEM_ROLES } from "@/lib/permissions";
 import * as schema from "./schema";
-import { DEMO_ITEMS, DEMO_ORG, DEMO_RAW_MATERIALS, ORG_PRESETS, type ItemSeed, type OrgType } from "./seed-data";
+import { DEMO_BOMS, DEMO_ITEMS, DEMO_ORG, DEMO_PACKING, DEMO_RAW_MATERIALS, ORG_PRESETS, type ItemSeed, type OrgType } from "./seed-data";
 
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -51,7 +51,7 @@ async function seedIfEmpty(db: Db) {
   for (const org of await db.select().from(schema.organizations)) await ensureOrgDefaults(db, org);
 }
 
-async function insertItems(db: Db, orgId: number, itemType: "finished_good" | "raw_material", seeds: ItemSeed[]) {
+async function insertItems(db: Db, orgId: number, itemType: schema.Item["itemType"], seeds: ItemSeed[]) {
   const unitRows = await db.select().from(schema.units).where(eq(schema.units.orgId, orgId));
   const catRows = await db
     .select()
@@ -108,6 +108,21 @@ async function ensureOrgDefaults(db: Db, org: schema.Organization) {
     if (isDemo && !anyRaw.length) await insertItems(db, org.id, "raw_material", DEMO_RAW_MATERIALS);
   }
 
+  const packCats = await db
+    .select({ id: schema.itemCategories.id })
+    .from(schema.itemCategories)
+    .where(and(eq(schema.itemCategories.orgId, org.id), eq(schema.itemCategories.itemType, "packing_material")))
+    .limit(1);
+  if (!packCats.length) {
+    await db
+      .insert(schema.itemCategories)
+      .values(preset.packingCategories.map((name, i) => ({ orgId: org.id, itemType: "packing_material" as const, name, sortOrder: i })));
+    if (isDemo) {
+      await insertItems(db, org.id, "packing_material", DEMO_PACKING);
+      await seedDemoBoms(db, org.id);
+    }
+  }
+
   const roleRows = await db.select({ id: schema.roles.id }).from(schema.roles).where(eq(schema.roles.orgId, org.id)).limit(1);
   if (!roleRows.length) {
     const created = await db
@@ -124,6 +139,30 @@ async function ensureOrgDefaults(db: Db, org: schema.Organization) {
         createdBy: "system",
       });
     }
+  }
+  // the built-in Administrator always holds every permission, including ones added in later releases
+  await db
+    .update(schema.roles)
+    .set({ permissions: ALL_PERMISSIONS })
+    .where(and(eq(schema.roles.orgId, org.id), eq(schema.roles.code, "admin")));
+}
+
+async function seedDemoBoms(db: Db, orgId: number) {
+  const all = await db.select().from(schema.items).where(eq(schema.items.orgId, orgId));
+  const byName = (n: string, types: string[]) => all.find((i) => i.name === n && types.includes(i.itemType));
+  for (const b of DEMO_BOMS) {
+    const product = byName(b.product, ["finished_good"]);
+    if (!product) continue;
+    const [bom] = await db
+      .insert(schema.boms)
+      .values({ orgId, itemId: product.id, version: 1, status: "active", outputQty: String(b.outputQty), createdBy: "system", activatedBy: "system", activatedAt: new Date() })
+      .returning();
+    const lines = b.lines
+      .map((l, i) => ({ l, i, c: byName(l.component, ["raw_material", "packing_material"]) }))
+      .filter((x) => x.c);
+    await db.insert(schema.bomLines).values(
+      lines.map(({ l, i, c }) => ({ bomId: bom.id, componentId: c!.id, qty: String(l.qty), wastagePct: String(l.wastagePct ?? 0), position: i })),
+    );
   }
 }
 

@@ -2,7 +2,7 @@
 export type OrgType = "temple" | "retail" | "restaurant" | "manufacturing" | "other";
 export type LineSource = "manual" | "form_ocr" | "ai_ocr";
 export type SheetStatus = "draft" | "submitted";
-export type ItemType = "finished_good" | "raw_material";
+export type ItemType = "finished_good" | "raw_material" | "packing_material";
 export type OrgLabels = Partial<Record<"appTitle" | "item" | "items", Partial<Record<string, string>>>>;
 
 export interface OrgDTO {
@@ -137,4 +137,39 @@ export interface UserDTO {
   locked: boolean;
   lastLoginAt: string | null;
   createdAt: string;
+}
+
+export type BomStatus = "draft" | "active" | "archived";
+
+export interface BomLineDTO {
+  /** raw or packing material; qty is in its unit */
+  componentId: number;
+  /** per batch */
+  qty: number;
+  /** extra % expected to be lost */
+  wastagePct: number;
+  notes: string | null;
+}
+
+export interface BomDTO {
+  id: number;
+  itemId: number;
+  version: number;
+  status: BomStatus;
+  /** batch size, in the product's unit */
+  outputQty: number;
+  notes: string | null;
+  createdBy: string;
+  activatedBy: string | null;
+  activatedAt: string | null;
+  updatedAt: string;
+  lines: BomLineDTO[];
+}
+
+/** One row per finished good on the BOM screen's list. */
+export interface BomSummaryDTO {
+  itemId: number;
+  activeVersion: number | null;
+  hasDraft: boolean;
+  componentCount: number;
 }

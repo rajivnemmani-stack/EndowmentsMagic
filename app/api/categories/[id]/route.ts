@@ -1,10 +1,13 @@
-import { body, handle, idParam } from "@/lib/api";
+import { body, guarded, idParam } from "@/lib/api";
 import { CategoryInput, deleteCategory, updateCategory } from "@/lib/masters";
 
-export const PUT = handle(async (req: Request, ctx: RouteContext<"/api/categories/[id]">) => ({
+type Ctx = RouteContext<"/api/categories/[id]">;
+
+export const PUT = guarded("masters.edit", async (req, _me, ctx: Ctx) => ({
   category: await updateCategory(idParam((await ctx.params).id), await body(req, CategoryInput)),
 }));
 
-export const DELETE = handle(async (_req: Request, ctx: RouteContext<"/api/categories/[id]">) => {
+/** Removing a category only un-categorises its items (no history is lost); still admin-only. */
+export const DELETE = guarded("masters.delete", async (_req, _me, ctx: Ctx) => {
   await deleteCategory(idParam((await ctx.params).id));
 });

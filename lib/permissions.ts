@@ -9,6 +9,8 @@ export const PERMISSIONS = [
   { code: "masters.view", module: "Master data", en: "View items, units, categories", te: "వస్తువులు, కొలతలు, వర్గాలు చూడటం" },
   { code: "masters.edit", module: "Master data", en: "Add / edit / deactivate items, units, categories", te: "వస్తువులు జోడించడం / మార్చడం / నిలిపివేయడం" },
   { code: "masters.delete", module: "Master data", en: "Permanently delete never-used items", te: "ఎప్పుడూ వాడని వస్తువులను శాశ్వతంగా తొలగించడం" },
+  { code: "bom.view", module: "Production", en: "View bills of materials", te: "బిల్ ఆఫ్ మెటీరియల్స్ చూడటం" },
+  { code: "bom.edit", module: "Production", en: "Create / change / activate bills of materials", te: "బిల్ ఆఫ్ మెటీరియల్స్ తయారు / మార్పు / అమలు" },
   { code: "settings.edit", module: "Administration", en: "Organization settings & branding", te: "సంస్థ సెట్టింగ్‌లు, బ్రాండింగ్" },
   { code: "users.manage", module: "Administration", en: "Manage users and roles", te: "వినియోగదారులు, పాత్రల నిర్వహణ" },
 ] as const;
@@ -24,15 +26,15 @@ export const SYSTEM_ROLES: { code: string; name: string; description: string; pe
     code: "eo",
     name: "Executive Officer",
     description: "Owns the monthly projection: enters, reviews and submits; maintains items",
-    permissions: ["projections.view", "projections.edit", "projections.submit", "masters.view", "masters.edit"],
+    permissions: ["projections.view", "projections.edit", "projections.submit", "masters.view", "masters.edit", "bom.view", "bom.edit"],
   },
   {
     code: "clerk",
     name: "Data Entry Clerk",
     description: "Types in or uploads sheets; cannot submit or change master data",
-    permissions: ["projections.view", "projections.edit", "masters.view"],
+    permissions: ["projections.view", "projections.edit", "masters.view", "bom.view"],
   },
-  { code: "viewer", name: "Auditor / Viewer", description: "Read-only access", permissions: ["projections.view", "masters.view"] },
+  { code: "viewer", name: "Auditor / Viewer", description: "Read-only access", permissions: ["projections.view", "masters.view", "bom.view"] },
 ];
 
 /** Seeded test accounts (POC). Passwords are printed in the README; change them before any real use. */

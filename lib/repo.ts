@@ -21,8 +21,6 @@ export function errorResponse(e: unknown) {
   return Response.json({ error: "internal", message: "Something went wrong" }, { status: 500 });
 }
 
-/** MVP has no login yet: everything is attributed to the admin/EO of the configured organization. */
-export const CURRENT_USER = "EO";
 
 function toOrgDTO(o: typeof organizations.$inferSelect): OrgDTO {
   return {
@@ -115,12 +113,13 @@ function toSheetDTO(s: typeof projectionSheets.$inferSelect): SheetDTO {
 }
 
 /** Loads (or creates, as an empty draft) the organization's sheet for a month. */
-export async function getOrCreateSheet(period: string): Promise<SheetBundle> {
+/** `by` = username recorded as creator. */
+export async function getOrCreateSheet(period: string, by: string): Promise<SheetBundle> {
   const db = await getDb();
   const org = await currentOrg();
   await db
     .insert(projectionSheets)
-    .values({ orgId: org.id, period, createdBy: CURRENT_USER })
+    .values({ orgId: org.id, period, createdBy: by })
     .onConflictDoNothing();
   const [sheet] = await db
     .select()
@@ -167,7 +166,7 @@ async function bundleFor(org: OrgDTO, sheet: typeof projectionSheets.$inferSelec
  * Autosave: the client sends the full list in display order. Rows not in the list are
  * deleted; the rest are upserted (keeps created_at for audit).
  */
-export async function saveLines(sheetId: number, lines: LineDTO[]): Promise<SheetDTO> {
+export async function saveLines(sheetId: number, lines: LineDTO[], by: string): Promise<SheetDTO> {
   const db = await getDb();
   const { org, sheet } = await getSheetById(sheetId);
   if (sheet.status !== "draft") throw new ApiError(409, "submitted", "Sheet is already submitted");
@@ -204,7 +203,7 @@ export async function saveLines(sheetId: number, lines: LineDTO[]): Promise<Shee
             confidence: l.confidence,
             needsReview: l.needsReview,
             position: i,
-            createdBy: CURRENT_USER,
+            createdBy: by,
           })),
         )
         .onConflictDoUpdate({
@@ -228,7 +227,7 @@ export async function saveLines(sheetId: number, lines: LineDTO[]): Promise<Shee
   });
 }
 
-export async function submitSheet(sheetId: number): Promise<SheetDTO> {
+export async function submitSheet(sheetId: number, by: string): Promise<SheetDTO> {
   const db = await getDb();
   const { sheet } = await getSheetById(sheetId);
   if (sheet.status !== "draft") throw new ApiError(409, "submitted", "Sheet is already submitted");
@@ -238,7 +237,7 @@ export async function submitSheet(sheetId: number): Promise<SheetDTO> {
     throw new ApiError(422, "needs_review", "Some rows still need review");
   const [updated] = await db
     .update(projectionSheets)
-    .set({ status: "submitted", submittedAt: sql`now()`, updatedAt: sql`now()` })
+    .set({ status: "submitted", submittedAt: sql`now()`, submittedBy: by, updatedAt: sql`now()` })
     .where(eq(projectionSheets.id, sheetId))
     .returning();
   return toSheetDTO(updated);

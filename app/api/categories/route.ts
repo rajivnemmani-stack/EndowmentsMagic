@@ -1,4 +1,4 @@
-import { body, handle } from "@/lib/api";
+import { body, guarded } from "@/lib/api";
 import { CategoryInput, createCategory } from "@/lib/masters";
 
-export const POST = handle(async (req: Request) => ({ category: await createCategory(await body(req, CategoryInput)) }));
+export const POST = guarded("masters.edit", async (req) => ({ category: await createCategory(await body(req, CategoryInput)) }));

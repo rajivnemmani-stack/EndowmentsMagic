@@ -1,13 +1,13 @@
 import { connection } from "next/server";
-import { body, handle } from "@/lib/api";
+import { NO_PARAMS, body, guarded } from "@/lib/api";
 import { OrgInput, updateOrg } from "@/lib/masters";
 import { currentOrg } from "@/lib/repo";
 
-const load = handle(async () => ({ org: await currentOrg() }));
+const load = guarded(null, async () => ({ org: await currentOrg() }));
 
-export async function GET() {
+export async function GET(req: Request) {
   await connection(); // outside the try/catch: Next uses it to stop prerendering
-  return load();
+  return load(req, NO_PARAMS);
 }
 
-export const PUT = handle(async (req: Request) => ({ org: await updateOrg(await body(req, OrgInput)) }));
+export const PUT = guarded("settings.edit", async (req) => ({ org: await updateOrg(await body(req, OrgInput)) }));

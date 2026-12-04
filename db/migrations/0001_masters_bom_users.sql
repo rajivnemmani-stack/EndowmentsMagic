@@ -1,4 +1,33 @@
-CREATE TYPE "public"."item_type" AS ENUM('finished_good', 'raw_material');--> statement-breakpoint
+CREATE TYPE "public"."bom_status" AS ENUM('draft', 'active', 'archived');--> statement-breakpoint
+CREATE TYPE "public"."item_type" AS ENUM('finished_good', 'raw_material', 'packing_material');--> statement-breakpoint
+CREATE TABLE "bom_lines" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"bom_id" integer NOT NULL,
+	"component_id" integer NOT NULL,
+	"qty" numeric(14, 4) NOT NULL,
+	"wastage_pct" numeric(5, 2) DEFAULT '0' NOT NULL,
+	"position" integer DEFAULT 0 NOT NULL,
+	"notes" text,
+	CONSTRAINT "bom_lines_qty_pos" CHECK ("bom_lines"."qty" > 0),
+	CONSTRAINT "bom_lines_wastage_range" CHECK ("bom_lines"."wastage_pct" >= 0 AND "bom_lines"."wastage_pct" < 100)
+);
+--> statement-breakpoint
+CREATE TABLE "boms" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"org_id" integer NOT NULL,
+	"item_id" integer NOT NULL,
+	"version" integer NOT NULL,
+	"status" "bom_status" DEFAULT 'draft' NOT NULL,
+	"output_qty" numeric(12, 3) DEFAULT '1' NOT NULL,
+	"notes" text,
+	"created_by" text NOT NULL,
+	"activated_by" text,
+	"activated_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "boms_output_pos" CHECK ("boms"."output_qty" > 0)
+);
+--> statement-breakpoint
 CREATE TABLE "roles" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"org_id" integer NOT NULL,
@@ -55,11 +84,20 @@ ALTER TABLE "item_categories" ADD COLUMN "item_type" "item_type" DEFAULT 'finish
 ALTER TABLE "items" ADD COLUMN "item_type" "item_type" DEFAULT 'finished_good' NOT NULL;--> statement-breakpoint
 ALTER TABLE "items" ADD COLUMN "shelf_life_days" integer;--> statement-breakpoint
 ALTER TABLE "items" ADD COLUMN "storage_id" integer;--> statement-breakpoint
+ALTER TABLE "projection_sheets" ADD COLUMN "submitted_by" text;--> statement-breakpoint
+ALTER TABLE "bom_lines" ADD CONSTRAINT "bom_lines_bom_id_boms_id_fk" FOREIGN KEY ("bom_id") REFERENCES "public"."boms"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "bom_lines" ADD CONSTRAINT "bom_lines_component_id_items_id_fk" FOREIGN KEY ("component_id") REFERENCES "public"."items"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "boms" ADD CONSTRAINT "boms_org_id_organizations_id_fk" FOREIGN KEY ("org_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "boms" ADD CONSTRAINT "boms_item_id_items_id_fk" FOREIGN KEY ("item_id") REFERENCES "public"."items"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "roles" ADD CONSTRAINT "roles_org_id_organizations_id_fk" FOREIGN KEY ("org_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "storage_locations" ADD CONSTRAINT "storage_locations_org_id_organizations_id_fk" FOREIGN KEY ("org_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "users" ADD CONSTRAINT "users_org_id_organizations_id_fk" FOREIGN KEY ("org_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "users" ADD CONSTRAINT "users_role_id_roles_id_fk" FOREIGN KEY ("role_id") REFERENCES "public"."roles"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "bom_lines_component_uq" ON "bom_lines" USING btree ("bom_id","component_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "boms_item_version_uq" ON "boms" USING btree ("item_id","version");--> statement-breakpoint
+CREATE UNIQUE INDEX "boms_one_active_uq" ON "boms" USING btree ("item_id") WHERE "boms"."status" = 'active';--> statement-breakpoint
+CREATE UNIQUE INDEX "boms_one_draft_uq" ON "boms" USING btree ("item_id") WHERE "boms"."status" = 'draft';--> statement-breakpoint
 CREATE UNIQUE INDEX "roles_org_code_uq" ON "roles" USING btree ("org_id","code");--> statement-breakpoint
 CREATE UNIQUE INDEX "roles_org_name_uq" ON "roles" USING btree ("org_id","name");--> statement-breakpoint
 CREATE UNIQUE INDEX "sessions_token_uq" ON "sessions" USING btree ("token_hash");--> statement-breakpoint

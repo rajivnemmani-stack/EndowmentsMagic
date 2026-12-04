@@ -35,6 +35,7 @@ export interface Preset {
   /** finished-good categories */
   categories: string[];
   rawCategories: string[];
+  packingCategories: string[];
   storages: StorageSeed[];
   appTitle?: string;
 }
@@ -42,6 +43,7 @@ export interface Preset {
 export const ORG_PRESETS: Record<OrgType, Preset> = {
   temple: {
     rawCategories: ["Grains & pulses", "Dairy", "Oils & ghee", "Sugar & jaggery", "Spices", "Dry fruits & nuts"],
+    packingCategories: ["Covers & boxes", "Cups & plates", "Labels"],
     storages: [
       { code: "DRY", name: "Dry store", nameLocal: "పొడి గిడ్డంగి", condition: "Ambient, dry, away from sunlight" },
       { code: "COLD", name: "Cold room", nameLocal: "శీతల గది", condition: "2–8 °C" },
@@ -58,17 +60,17 @@ export const ORG_PRESETS: Record<OrgType, Preset> = {
   },
   retail: {
     units: [...COMMON_UNITS, { code: "box", name: "Boxes", allowDecimal: false }],
-    categories: ["General"], rawCategories: ["Packaging"], storages: COMMON_STORAGES,
+    categories: ["General"], rawCategories: ["General"], packingCategories: ["Packaging"], storages: COMMON_STORAGES,
   },
   restaurant: {
     units: [...COMMON_UNITS, { code: "plate", name: "Plates", allowDecimal: false }],
-    categories: ["Food", "Beverages"], rawCategories: ["Vegetables", "Dairy", "Grains", "Spices"], storages: COMMON_STORAGES,
+    categories: ["Food", "Beverages"], rawCategories: ["Vegetables", "Dairy", "Grains", "Spices"], packingCategories: ["Takeaway packaging"], storages: COMMON_STORAGES,
   },
   manufacturing: {
     units: [...COMMON_UNITS, { code: "m", name: "Metres", allowDecimal: true }],
-    categories: ["General"], rawCategories: ["General"], storages: COMMON_STORAGES,
+    categories: ["General"], rawCategories: ["General"], packingCategories: ["Packaging"], storages: COMMON_STORAGES,
   },
-  other: { units: COMMON_UNITS, categories: ["General"], rawCategories: ["General"], storages: COMMON_STORAGES },
+  other: { units: COMMON_UNITS, categories: ["General"], rawCategories: ["General"], packingCategories: ["Packaging"], storages: COMMON_STORAGES },
 };
 
 /** Demo tenant for development: a temple, since that's the first customer segment. */
@@ -116,4 +118,38 @@ export const DEMO_RAW_MATERIALS: ItemSeed[] = [
   { name: "Cashew nuts", nameLocal: "జీడిపప్పు", unit: "kg", category: "Dry fruits & nuts", shelfLifeDays: 180, storage: "DRY" },
   { name: "Cardamom", nameLocal: "యాలకులు", unit: "kg", category: "Spices", shelfLifeDays: 365, storage: "DRY" },
   { name: "Tamarind", nameLocal: "చింతపండు", unit: "kg", category: "Spices", shelfLifeDays: 365, storage: "DRY" },
+];
+
+export const DEMO_PACKING: ItemSeed[] = [
+  { name: "Laddu cover", nameLocal: "లడ్డు కవర్", unit: "pcs", category: "Covers & boxes", shelfLifeDays: 365, storage: "DRY" },
+  { name: "Prasadam box (small)", nameLocal: "ప్రసాదం డబ్బా (చిన్న)", unit: "pcs", category: "Covers & boxes", shelfLifeDays: 365, storage: "DRY" },
+  { name: "Leaf cup (donne)", nameLocal: "ఆకు దొన్నె", unit: "pcs", category: "Cups & plates", shelfLifeDays: 180, storage: "DRY" },
+  { name: "Paper bag", nameLocal: "కాగితపు సంచి", unit: "pcs", category: "Covers & boxes", shelfLifeDays: 365, storage: "DRY" },
+  { name: "Sticker label", nameLocal: "లేబుల్", unit: "pcs", category: "Labels", shelfLifeDays: 365, storage: "DRY" },
+];
+
+/** Demo recipes (illustrative quantities — the kitchen should confirm real ones). */
+export const DEMO_BOMS: { product: string; outputQty: number; lines: { component: string; qty: number; wastagePct?: number }[] }[] = [
+  {
+    product: "Laddu",
+    outputQty: 100,
+    lines: [
+      { component: "Bengal gram flour (Besan)", qty: 3.5 },
+      { component: "Sugar", qty: 7 },
+      { component: "Ghee", qty: 2.5, wastagePct: 2 },
+      { component: "Cashew nuts", qty: 0.5 },
+      { component: "Cardamom", qty: 0.05 },
+      { component: "Laddu cover", qty: 100, wastagePct: 3 },
+    ],
+  },
+  {
+    product: "Pulihora",
+    outputQty: 10,
+    lines: [
+      { component: "Raw rice", qty: 4 },
+      { component: "Tamarind", qty: 0.4 },
+      { component: "Groundnut oil", qty: 0.6, wastagePct: 2 },
+      { component: "Leaf cup (donne)", qty: 80, wastagePct: 5 },
+    ],
+  },
 ];

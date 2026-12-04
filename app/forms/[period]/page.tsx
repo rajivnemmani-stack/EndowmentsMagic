@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import QRCode from "qrcode";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import {
   COLS,
@@ -20,6 +20,7 @@ import {
   qtyBox,
   rowY,
 } from "@/lib/form-layout";
+import { currentActor } from "@/lib/auth";
 import { getOrCreateSheet } from "@/lib/repo";
 import { isPeriod } from "@/lib/totals";
 import { PrintToolbar } from "./print-toolbar";
@@ -56,7 +57,10 @@ async function FormPages({ params }: { params: Promise<{ period: string }> }) {
   await connection(); // per-request: reads (and may create) the sheet in the database
   const { period } = await params;
   if (!isPeriod(period)) notFound();
-  const { org, units, items, sheet } = await getOrCreateSheet(period);
+  const me = await currentActor();
+  if (!me) redirect(`/login?next=/forms/${period}`);
+  if (!me.permissions.has("projections.view")) return <p className="p-8 text-center">Your role does not allow printing projection forms.</p>;
+  const { org, units, items, sheet } = await getOrCreateSheet(period, me.username);
   const pages = paginate(items);
   const month = monthLabel(period, org.localLanguage);
   const L = org.localLanguage ? FORM_TEXT[org.localLanguage] : undefined;

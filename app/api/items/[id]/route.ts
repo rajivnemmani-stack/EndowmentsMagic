@@ -1,10 +1,13 @@
-import { body, handle, idParam } from "@/lib/api";
+import { body, guarded, idParam } from "@/lib/api";
 import { ItemInput, deleteItem, updateItem } from "@/lib/masters";
 
-export const PUT = handle(async (req: Request, ctx: RouteContext<"/api/items/[id]">) => ({
+type Ctx = RouteContext<"/api/items/[id]">;
+
+export const PUT = guarded("masters.edit", async (req, _me, ctx: Ctx) => ({
   item: await updateItem(idParam((await ctx.params).id), await body(req, ItemInput)),
 }));
 
-export const DELETE = handle(async (_req: Request, ctx: RouteContext<"/api/items/[id]">) => {
+/** Permanent delete: admin-only permission, and refused for any item used in a projection. */
+export const DELETE = guarded("masters.delete", async (_req, _me, ctx: Ctx) => {
   await deleteItem(idParam((await ctx.params).id));
 });

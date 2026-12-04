@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { AiNotConfigured, aiReadSheet } from "@/lib/ocr/ai-fallback";
+import { requireUser } from "@/lib/auth";
 import { ApiError, activeItems, errorResponse, getSheetById } from "@/lib/repo";
 
 const Body = z.object({
@@ -14,6 +15,7 @@ const Body = z.object({
 /** POST /api/ocr — AI fallback for free-form sheets. Keys stay on the server. */
 export async function POST(req: NextRequest) {
   try {
+    await requireUser("projections.edit");
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) throw new ApiError(400, "bad_body", "Send { sheetId, image: dataURL }");
     const { org } = await getSheetById(parsed.data.sheetId);

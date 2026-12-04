@@ -39,3 +39,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local data (embedded Postgres + uploaded sheet photos)
+/.data/
+!.env.example
+
+# playwright
+/test-results/
+/playwright-report/

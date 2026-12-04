@@ -1,0 +1,274 @@
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgEnum,
+  pgTable,
+  real,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/pg-core";
+
+/**
+ * Core of a configurable ERP. Everything hangs off an organization (tenant); the business type
+ * (temple, retail, restaurant, …) only picks defaults and wording — no module is temple-specific.
+ *
+ * Masters:   organizations → units, item_categories, items
+ * Modules:   projection_sheets → projection_lines   (first module: monthly sales projections)
+ * Next:      actuals, rates/price lists, approvals, forecasts — new tables keyed on (org, item, period).
+ */
+
+export const orgTypeEnum = pgEnum("org_type", ["temple", "retail", "restaurant", "manufacturing", "other"]);
+export const sheetStatusEnum = pgEnum("sheet_status", ["draft", "submitted"]);
+export const lineSourceEnum = pgEnum("line_source", ["manual", "form_ocr", "ai_ocr"]);
+/** One item master, typed: what you sell vs what you buy and consume. Add "packaging", "consumable"… later. */
+export const itemTypeEnum = pgEnum("item_type", ["finished_good", "raw_material"]);
+
+/** Wording overrides per organization, e.g. { appTitle: { en: "Prasadam Projections", te: "ప్రసాదం అంచనాలు" } } */
+export type OrgLabels = Partial<Record<"appTitle" | "item" | "items", Partial<Record<string, string>>>>;
+
+export const organizations = pgTable("organizations", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  /** name in the local language (shown alongside, printed on forms) */
+  nameLocal: text("name_local"),
+  orgType: orgTypeEnum("org_type").notNull().default("other"),
+  /** ISO code of the second language used for names and UI ("te", "hi", "ta"…); null = English only */
+  localLanguage: varchar("local_language", { length: 8 }),
+  logoUrl: text("logo_url"),
+  bannerUrl: text("banner_url"),
+  brandColor: varchar("brand_color", { length: 9 }),
+  labels: jsonb("labels").$type<OrgLabels>().notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const units = pgTable(
+  "units",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id")
+      .notNull()
+      .references(() => organizations.id),
+    /** short code shown in grids: pcs, kg, ltr, box, plate */
+    code: varchar("code", { length: 16 }).notNull(),
+    name: text("name").notNull(),
+    nameLocal: text("name_local"),
+    /** pcs → false (whole numbers only); kg → true (up to 2 decimals) */
+    allowDecimal: boolean("allow_decimal").notNull().default(false),
+    active: boolean("active").notNull().default(true),
+  },
+  (t) => [uniqueIndex("units_org_code_uq").on(t.orgId, t.code)],
+);
+
+export const itemCategories = pgTable(
+  "item_categories",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id")
+      .notNull()
+      .references(() => organizations.id),
+    /** categories are per item type (Prasadam vs Grains & pulses) */
+    itemType: itemTypeEnum("item_type").notNull().default("finished_good"),
+    name: text("name").notNull(),
+    nameLocal: text("name_local"),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [uniqueIndex("categories_org_type_name_uq").on(t.orgId, t.itemType, t.name)],
+);
+
+/** Where stock is kept, and under what conditions (Dry store, Cold room 2–8 °C, Freezer −18 °C). */
+export const storageLocations = pgTable(
+  "storage_locations",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id")
+      .notNull()
+      .references(() => organizations.id),
+    code: varchar("code", { length: 16 }).notNull(),
+    name: text("name").notNull(),
+    nameLocal: text("name_local"),
+    /** free text for now ("2–8 °C", "Ambient, dry"); numeric min/max can come with monitoring */
+    condition: text("condition"),
+    active: boolean("active").notNull().default(true),
+  },
+  (t) => [uniqueIndex("storage_org_code_uq").on(t.orgId, t.code)],
+);
+
+export const items = pgTable(
+  "items",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id")
+      .notNull()
+      .references(() => organizations.id),
+    itemType: itemTypeEnum("item_type").notNull().default("finished_good"),
+    /** optional SKU / item code (unique across all item types) */
+    code: varchar("code", { length: 32 }),
+    name: text("name").notNull(),
+    nameLocal: text("name_local"),
+    categoryId: integer("category_id").references(() => itemCategories.id),
+    unitId: integer("unit_id")
+      .notNull()
+      .references(() => units.id),
+    active: boolean("active").notNull().default(true),
+    /** order on printed forms and pick lists */
+    sortOrder: integer("sort_order").notNull().default(0),
+    /** days the item stays fit for use/sale from production or receipt; null = not tracked */
+    shelfLifeDays: integer("shelf_life_days"),
+    /** default storage location */
+    storageId: integer("storage_id").references(() => storageLocations.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // "Sugar" can exist as a raw material and, say, a packed finished good
+    uniqueIndex("items_org_type_name_uq").on(t.orgId, t.itemType, t.name),
+    uniqueIndex("items_org_code_uq").on(t.orgId, t.code),
+    check("items_shelf_life_range", sql`${t.shelfLifeDays} IS NULL OR (${t.shelfLifeDays} >= 0 AND ${t.shelfLifeDays} <= 3650)`),
+  ],
+);
+
+export const projectionSheets = pgTable(
+  "projection_sheets",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id")
+      .notNull()
+      .references(() => organizations.id),
+    /** YYYY-MM */
+    period: varchar("period", { length: 7 }).notNull(),
+    status: sheetStatusEnum("status").notNull().default("draft"),
+    sourceImagePath: text("source_image_path"),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("sheets_org_period_uq").on(t.orgId, t.period),
+    check("sheets_period_fmt", sql`${t.period} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`),
+  ],
+);
+
+export const projectionLines = pgTable(
+  "projection_lines",
+  {
+    id: serial("id").primaryKey(),
+    sheetId: integer("sheet_id")
+      .notNull()
+      .references(() => projectionSheets.id, { onDelete: "cascade" }),
+    itemId: integer("item_id")
+      .notNull()
+      .references(() => items.id),
+    qty: numeric("qty", { precision: 7, scale: 2 }).notNull(),
+    source: lineSourceEnum("source").notNull().default("manual"),
+    /** OCR confidence 0..1 (null for manual entry) */
+    confidence: real("confidence"),
+    needsReview: boolean("needs_review").notNull().default(false),
+    /** display order within the sheet (0 = top) */
+    position: integer("position").notNull().default(0),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("lines_sheet_item_uq").on(t.sheetId, t.itemId),
+    index("lines_sheet_idx").on(t.sheetId),
+    check("lines_qty_range", sql`${t.qty} > 0 AND ${t.qty} <= 10000`),
+  ],
+);
+
+// ---------------- users & access ----------------
+/**
+ * Identity today = username (unique per organization, case-insensitive) + password, optional mobile.
+ * Email / OTP / SSO can be added later as extra columns or a `user_identities` table without
+ * touching roles, sessions or any module.
+ */
+
+export const roles = pgTable(
+  "roles",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id")
+      .notNull()
+      .references(() => organizations.id),
+    /** stable key used in code/seeds: admin, eo, clerk, viewer, or custom-… */
+    code: varchar("code", { length: 32 }).notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    /** permission codes, see lib/permissions.ts */
+    permissions: jsonb("permissions").$type<string[]>().notNull().default([]),
+    /** built-in roles can't be deleted; the admin role's permissions can't be reduced */
+    isSystem: boolean("is_system").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("roles_org_code_uq").on(t.orgId, t.code), uniqueIndex("roles_org_name_uq").on(t.orgId, t.name)],
+);
+
+export const users = pgTable(
+  "users",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id")
+      .notNull()
+      .references(() => organizations.id),
+    /** login name, stored lowercase */
+    username: varchar("username", { length: 32 }).notNull(),
+    displayName: text("display_name").notNull(),
+    /** optional; unique per org when present (future: OTP login) */
+    phone: varchar("phone", { length: 15 }),
+    roleId: integer("role_id")
+      .notNull()
+      .references(() => roles.id),
+    /** scrypt$N$r$p$salt$hash */
+    passwordHash: text("password_hash").notNull(),
+    mustChangePassword: boolean("must_change_password").notNull().default(false),
+    active: boolean("active").notNull().default(true),
+    failedLogins: integer("failed_logins").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("users_org_username_uq").on(t.orgId, t.username),
+    uniqueIndex("users_org_phone_uq").on(t.orgId, t.phone),
+    check("users_username_fmt", sql`${t.username} ~ '^[a-z0-9._-]{3,32}$'`),
+  ],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** sha256 of the cookie token — a DB leak doesn't leak live sessions */
+    tokenHash: varchar("token_hash", { length: 64 }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    userAgent: text("user_agent"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("sessions_token_uq").on(t.tokenHash), index("sessions_user_idx").on(t.userId)],
+);
+
+export type Role = typeof roles.$inferSelect;
+export type User = typeof users.$inferSelect;
+export type Organization = typeof organizations.$inferSelect;
+export type Unit = typeof units.$inferSelect;
+export type StorageLocation = typeof storageLocations.$inferSelect;
+export type ItemCategory = typeof itemCategories.$inferSelect;
+export type Item = typeof items.$inferSelect;
+export type ProjectionSheet = typeof projectionSheets.$inferSelect;
+export type ProjectionLine = typeof projectionLines.$inferSelect;

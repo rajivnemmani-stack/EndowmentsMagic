@@ -1,0 +1,67 @@
+import type { ItemDTO } from "../types";
+
+/** Lowercase, drop spaces/punctuation, fold common spelling variants (laddoo→laddu, pulihara→pulihora…). */
+export function normalizeName(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}]/gu, "")
+    .replace(/oo/g, "u")
+    .replace(/ee/g, "i")
+    .replace(/aa/g, "a")
+    .replace(/w/g, "v")
+    .replace(/th/g, "t")
+    .replace(/dh/g, "d");
+}
+
+function levenshtein(a: string, b: string): number {
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = tmp;
+    }
+  }
+  return prev[b.length];
+}
+
+export function similarity(a: string, b: string): number {
+  const x = normalizeName(a);
+  const y = normalizeName(b);
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  return 1 - levenshtein(x, y) / Math.max(x.length, y.length);
+}
+
+/** Best item for free text read off a sheet, or null if nothing is close enough. */
+export function matchItem(text: string, items: ItemDTO[], min = 0.72): { item: ItemDTO; score: number } | null {
+  let best: { item: ItemDTO; score: number } | null = null;
+  for (const item of items) {
+    const score = Math.max(similarity(text, item.name), item.nameLocal ? similarity(text, item.nameLocal) : 0, item.code ? similarity(text, item.code) : 0);
+    if (!best || score > best.score) best = { item, score };
+  }
+  return best && best.score >= min ? best : null;
+}
+
+/** Combobox filter: prefix/substring on either name, then fuzzy. */
+export function searchItems(query: string, items: ItemDTO[]): ItemDTO[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return items;
+  const scored = items
+    .map((it) => {
+      const en = it.name.toLowerCase();
+      const local = it.nameLocal ?? "";
+      const code = (it.code ?? "").toLowerCase();
+      let score = 0;
+      if (code && code === q) score = 4;
+      else if (en.startsWith(q) || (local && local.startsWith(q)) || (code && code.startsWith(q))) score = 3;
+      else if (en.includes(q) || (local && local.includes(q))) score = 2;
+      else if (Math.max(similarity(q, it.name), local ? similarity(q, local) : 0) >= 0.6) score = 1;
+      return { it, score };
+    })
+    .filter((s) => s.score > 0);
+  return scored.sort((a, b) => b.score - a.score).map((s) => s.it);
+}

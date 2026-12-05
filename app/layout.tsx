@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Noto_Sans_Telugu } from "next/font/google";
-import { I18nProvider } from "@/lib/i18n";
+import { I18nProvider, NetworkStatus } from "@/modules/platform/client";
+import { SessionProvider } from "@/modules/identity/client";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
@@ -16,7 +17,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${telugu.variable} h-full antialiased`}>
       <body className="h-full">
-        <I18nProvider>{children}</I18nProvider>
+        <I18nProvider>
+          <SessionProvider>
+            {children}
+            <NetworkStatus />
+          </SessionProvider>
+        </I18nProvider>
       </body>
     </html>
   );

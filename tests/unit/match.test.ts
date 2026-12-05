@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { matchItem, searchItems } from "@/lib/ocr/match";
-import { item } from "./fixtures";
-import type { ItemDTO } from "@/lib/types";
+import { matchItem, searchItems } from "@/modules/catalog/match";
+import { item } from "@/tests/unit/fixtures";
+import type { ItemDTO } from "@/modules/catalog/types";
 
 const items: ItemDTO[] = [
   item(1, "Laddu", "లడ్డు", "pcs"),

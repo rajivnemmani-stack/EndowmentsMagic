@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as ort from "onnxruntime-web";
-import { MARKERS, MARKER_SIZE, QR, qtyBox, type Rect } from "@/lib/form-layout";
-import { loadDigitModel } from "@/lib/ocr/digit-model";
+import { MARKERS, MARKER_SIZE, QR, qtyBox, type Rect } from "@/modules/capture/form-layout";
+import { loadDigitModel } from "@/modules/capture/ocr/digit-model";
 import {
   assembleQty, locatePage, locatePageFromQr, refineBox, sampleField, segmentField,
   type GrayImage, type ReadToken,
-} from "@/lib/ocr/form-reader";
-import { applyH, homographyFrom4, type Homography, type Pt } from "@/lib/ocr/homography";
+} from "@/modules/capture/ocr/form-reader";
+import { applyH, homographyFrom4, type Homography, type Pt } from "@/modules/capture/ocr/homography";
 
 const modelBytes = new Uint8Array(readFileSync(path.join(__dirname, "../../public/models/digits.onnx")));
 

@@ -1,13 +1,8 @@
-import type { NextRequest } from "next/server";
-import { requireUser } from "@/lib/auth";
-import { errorResponse, submitSheet } from "@/lib/repo";
+import { guarded } from "@/modules/identity";
+import { idParam } from "@/modules/platform";
+import { submitSheet } from "@/modules/planning";
 
 /** POST /api/sheets/:id/submit — locks the sheet. Refused while any row still needs review. */
-export async function POST(_req: NextRequest, ctx: RouteContext<"/api/sheets/[id]/submit">) {
-  try {
-    const me = await requireUser("projections.submit");
-    return Response.json({ sheet: await submitSheet(Number((await ctx.params).id), me.username) });
-  } catch (e) {
-    return errorResponse(e);
-  }
-}
+export const POST = guarded("projections.submit", async (_req, me, ctx: RouteContext<"/api/sheets/[id]/submit">) => ({
+  sheet: await submitSheet(me, idParam((await ctx.params).id)),
+}));

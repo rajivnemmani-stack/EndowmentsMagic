@@ -1,5 +1,5 @@
-import { body, guarded, idParam } from "@/lib/api";
-import { RoleInput, deleteRole, listRoles, updateRole } from "@/lib/users";
+import { body, idParam } from "@/modules/platform";
+import { deleteRole, guarded, listRoles, RoleInput, updateRole } from "@/modules/identity";
 
 type Ctx = RouteContext<"/api/roles/[id]">;
 

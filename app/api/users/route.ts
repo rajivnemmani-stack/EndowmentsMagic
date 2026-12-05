@@ -1,6 +1,6 @@
 import { connection } from "next/server";
-import { NO_PARAMS, body, guarded } from "@/lib/api";
-import { UserCreate, createUser, listRoles, listUsers } from "@/lib/users";
+import { body, idempotencyKey, NO_PARAMS, replayable } from "@/modules/platform";
+import { createUser, guarded, listRoles, listUsers, UserCreate } from "@/modules/identity";
 
 const load = guarded("users.manage", async (_req, me) => ({ users: await listUsers(me), roles: await listRoles(me) }));
 
@@ -10,4 +10,7 @@ export async function GET(req: Request) {
   return load(req, NO_PARAMS);
 }
 
-export const POST = guarded("users.manage", async (req, me) => ({ user: await createUser(me, await body(req, UserCreate)) }));
+export const POST = guarded("users.manage", async (req, me) => {
+  const input = await body(req, UserCreate);
+  return replayable(me, idempotencyKey(req), "users.create", async () => ({ user: await createUser(me, input) }));
+});

@@ -15,6 +15,69 @@
       "when": 1796359094246,
       "tag": "0001_masters_bom_inventory_users",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796359434783,
+      "tag": "0002_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796388092034,
+      "tag": "0003_sales_procurement",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796388333395,
+      "tag": "0004_receipt_donors",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796388841328,
+      "tag": "0005_price_master",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796388901247,
+      "tag": "0006_audit_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796388954442,
+      "tag": "0007_multi_entity",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796389456796,
+      "tag": "0008_sales_sheet_photo",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796390345388,
+      "tag": "0009_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796438343921,
+      "tag": "0010_lot_unit_cost",
+      "breakpoints": true
     }
   ]
 }

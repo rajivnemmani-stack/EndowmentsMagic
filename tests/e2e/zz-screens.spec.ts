@@ -1,5 +1,5 @@
 import { test } from "@playwright/test";
-import { freshPeriod, photographFilledForm } from "./helpers";
+import { freshPeriod, photographFilledForm } from "@/tests/e2e/helpers";
 const OUT = process.env.SHOTS_DIR;
 test.skip(!OUT, "screenshots only when SHOTS_DIR is set");
 test("screens", async ({ page, request }) => {
@@ -26,6 +26,11 @@ test("screens", async ({ page, request }) => {
   await page.screenshot({ path: `${OUT}/screen-te.png` });
   await page.getByRole("button", { name: "English" }).click();
   await page.goto(`/forms/${period}`);
-  await page.locator(".form-page").waitFor();
+  await page.locator(".form-page").first().waitFor();
   await page.screenshot({ path: `${OUT}/form.png`, fullPage: false });
+  // grouped main menu, opened
+  await page.goto("/dashboard");
+  await page.getByTestId("nav-navGroupSetup").click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${OUT}/menu-setup.png` });
 });

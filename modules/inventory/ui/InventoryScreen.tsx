@@ -1,0 +1,743 @@
+"use client";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ItemDTO, type ItemType, type Masters, useMasters } from "@/modules/catalog/client";
+import { errorText, formatNumber, itemNames, QueuedOffline, send, todayIST, useDraft, useI18n } from "@/modules/platform/client";
+import { daysLeft } from "../inventory-math";
+import { RequirePermission, useSession } from "@/modules/identity/client";
+import type { LotDTO, MoveDTO, ProductionPlanDTO, StockRowDTO } from "../types";
+
+type Tab = ItemType | "expired" | "history";
+const TABS: { key: Tab; label: string }[] = [
+  { key: "finished_good", label: "Finished Goods" },
+  { key: "raw_material", label: "Raw Materials" },
+  { key: "packing_material", label: "Packing Materials" },
+  { key: "expired", label: "Expired" },
+  { key: "history", label: "History" },
+];
+const MOVE_LABEL: Record<string, string> = {
+  receipt: "Received",
+  production: "Produced",
+  consumption: "Used in production",
+  issue: "Issued / sold",
+  adjustment: "Count correction",
+  expiry_writeoff: "Expired — written off",
+};
+
+export function InventoryScreen() {
+  return (
+    <RequirePermission permission="inventory.view">
+      <Inventory />
+    </RequirePermission>
+  );
+}
+
+type Dialog = { kind: "receive" | "produce" | "issue"; itemType: ItemType; itemId?: number } | null;
+
+function Inventory() {
+  const { data } = useMasters();
+  const { can } = useSession();
+  const [tab, setTab] = useState<Tab>("finished_good");
+  const [stock, setStock] = useState<Record<string, StockRowDTO[]>>({});
+  const [expired, setExpired] = useState<LotDTO[]>([]);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [lotsFor, setLotsFor] = useState<number | null>(null);
+  /** stock by product, or every batch with its expiry */
+  const [view, setView] = useState<"product" | "batch">("product");
+  const [version, setVersion] = useState(0);
+
+  const refresh = useCallback(async () => {
+    const types: ItemType[] = ["finished_good", "raw_material", "packing_material"];
+    const [a, b, c, e] = await Promise.all([
+      ...types.map((t) => fetch(`/api/inventory/stock?type=${t}`).then((r) => r.json())),
+      fetch("/api/inventory/lots?expired=1").then((r) => r.json()),
+    ]);
+    setStock({ finished_good: a.stock ?? [], raw_material: b.stock ?? [], packing_material: c.stock ?? [] });
+    setExpired(e.lots ?? []);
+    setVersion((v) => v + 1);
+  }, []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
+    void refresh();
+  }, [refresh]);
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 6000);
+    return () => clearTimeout(id);
+  }, [toast]);
+
+  const done = async (text: string) => {
+    setDialog(null);
+    setToast(text);
+    await refresh();
+  };
+
+  const isItemTab = tab !== "expired" && tab !== "history";
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-neutral-50">
+      <div className="flex flex-wrap items-end gap-1 border-b border-neutral-200 bg-white px-4 pt-2" role="tablist">
+        {TABS.map((t) => (
+          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} data-testid={`inv-tab-${t.key}`}
+            className={`-mb-px rounded-t border px-4 py-2 text-sm ${tab === t.key ? "border-neutral-200 border-b-white bg-white font-semibold" : "border-transparent text-neutral-600"}`}>
+            {t.label}
+            {t.key === "expired" && expired.length > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 text-xs text-white">{expired.length}</span>}
+          </button>
+        ))}
+        {isItemTab && can("inventory.move") && (
+          <div className="mb-1.5 ml-auto flex gap-2">
+            {tab === "finished_good" ? (
+              <button type="button" onClick={() => setDialog({ kind: "produce", itemType: tab })} className="rounded bg-brand px-4 py-2 text-sm font-semibold text-white" data-testid="btn-produce">
+                🍳 Record production
+              </button>
+            ) : (
+              <button type="button" onClick={() => setDialog({ kind: "receive", itemType: tab })} className="rounded bg-brand px-4 py-2 text-sm font-semibold text-white" data-testid="btn-receive">
+                ＋ Stock received
+              </button>
+            )}
+            <button type="button" onClick={() => setDialog({ kind: "issue", itemType: tab })} className="rounded border border-neutral-300 bg-white px-4 py-2 text-sm font-semibold" data-testid="btn-issue">
+              − {tab === "finished_good" ? "Sold / given out" : "Issue / use"}
+            </button>
+            {tab === "finished_good" && (
+              <button type="button" onClick={() => setDialog({ kind: "receive", itemType: tab })} className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-600" title="Stock that already existed when you started using the app">
+                Opening stock
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-auto">
+        {data && isItemTab && (
+          <div className="flex items-center gap-1 border-b border-neutral-200 bg-white px-4 py-1.5 text-sm" role="radiogroup" aria-label="View">
+            {(["product", "batch"] as const).map((v) => (
+              <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)} data-testid={`inv-view-${v}`}
+                className={`rounded-full px-3 py-0.5 ${view === v ? "bg-neutral-800 text-white" : "text-neutral-600 hover:bg-neutral-100"}`}>
+                {v === "product" ? "By product" : "By batch & expiry"}
+              </button>
+            ))}
+          </div>
+        )}
+        {!data ? null : isItemTab && view === "batch" ? (
+          <BatchTable key={`${tab}-${version}`} data={data} itemType={tab} onOpen={setLotsFor} />
+        ) : isItemTab ? (
+          <StockTable rows={stock[tab] ?? []} data={data} itemType={tab} onOpen={setLotsFor} />
+        ) : tab === "expired" ? (
+          <ExpiredTab lots={expired} data={data} onDone={done} />
+        ) : (
+          <HistoryTab data={data} />
+        )}
+      </div>
+
+      {toast && (
+        <div role="status" className="fixed bottom-14 left-1/2 z-50 -translate-x-1/2 rounded-md bg-neutral-900 px-4 py-2 text-sm text-white shadow-lg">{toast}</div>
+      )}
+      {data && dialog?.kind === "receive" && <ReceiveDialog data={data} itemType={dialog.itemType} onClose={() => setDialog(null)} onDone={done} />}
+      {data && dialog?.kind === "produce" && <ProduceDialog data={data} onClose={() => setDialog(null)} onDone={done} />}
+      {data && dialog?.kind === "issue" && <IssueDialog data={data} itemType={dialog.itemType} stock={stock[dialog.itemType] ?? []} onClose={() => setDialog(null)} onDone={done} />}
+      {data && lotsFor !== null && <LotsDrawer itemId={lotsFor} data={data} onClose={() => setLotsFor(null)} onChanged={refresh} />}
+    </div>
+  );
+}
+
+/** Every batch (lot) in stock, earliest expiry first: what to sell / use first. */
+function BatchTable({ data, itemType, onOpen }: { data: Masters; itemType: ItemType; onOpen: (id: number) => void }) {
+  const { lang, unitLabel } = useI18n();
+  const [lots, setLots] = useState<LotDTO[] | null>(null);
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    let live = true;
+    void fetch(`/api/inventory/lots?type=${itemType}`).then(async (r) => {
+      if (live && r.ok) setLots((await r.json()).lots);
+    });
+    return () => {
+      live = false;
+    };
+  }, [itemType]);
+  const byId = new Map(data.items.map((i) => [i.id, i]));
+  const store = new Map(data.storages.map((st) => [st.id, st.name]));
+  const today = todayIST();
+  const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  const th = "border-b border-neutral-200 px-4 py-2 text-left";
+  const td = "border-b border-neutral-100 px-4 py-2";
+  if (!lots) return <div className="h-40 animate-pulse bg-white" />;
+  const shown = lots.filter((l) => {
+    const it = byId.get(l.itemId);
+    return !q || `${it?.name} ${it?.nameLocal ?? ""} ${l.lotNo}`.toLowerCase().includes(q.toLowerCase());
+  });
+  return (
+    <div className="bg-white">
+      <div className="flex items-center gap-3 px-4 py-2 text-sm text-neutral-600">
+        <span>{lots.length} batch{lots.length === 1 ? "" : "es"} in stock. Sales and production always take the earliest expiry first.</span>
+        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find item or batch…" className="ml-auto w-56 rounded border border-neutral-300 px-2 py-1" />
+      </div>
+      <table className="w-full border-separate border-spacing-0 text-sm" data-testid="batch-table">
+        <thead className="sticky top-0 bg-neutral-100 text-xs uppercase tracking-wide text-neutral-600">
+          <tr>
+            <th className={th}>Item</th>
+            <th className={th}>Batch no.</th>
+            <th className={th}>{itemType === "finished_good" ? "Made on" : "Received on"}</th>
+            <th className={th}>Best before</th>
+            <th className={th}>Status</th>
+            <th className={`${th} text-right`}>Qty left</th>
+            <th className={th}>Stored at</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((l) => {
+            const it = byId.get(l.itemId);
+            const left = daysLeft(l.expiryDate, today);
+            const badge =
+              left === null ? <span className="text-neutral-400">no expiry</span>
+              : left < 0 ? <span className="rounded bg-red-100 px-2 py-0.5 text-red-800">Expired {-left} d ago</span>
+              : left === 0 ? <span className="rounded bg-red-100 px-2 py-0.5 text-red-800">Expires today</span>
+              : left <= 2 ? <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-900">{left === 1 ? "Tomorrow" : `${left} days left`}</span>
+              : <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-800">{left} days left</span>;
+            return (
+              <tr key={l.lotId} onClick={() => onOpen(l.itemId)} className={`cursor-pointer hover:bg-neutral-50 ${left !== null && left < 0 ? "bg-red-50/50" : ""}`} data-testid={`batch-${l.lotNo}`}>
+                <td className={td}><span className="font-medium">{it ? itemNames(it, lang).primary : `#${l.itemId}`}</span></td>
+                <td className={`${td} font-mono text-xs`}>{l.lotNo}</td>
+                <td className={td}>{fmt(l.receivedOn)}</td>
+                <td className={td}>{l.expiryDate ? fmt(l.expiryDate) : "—"}</td>
+                <td className={td}>{badge}</td>
+                <td className={`${td} tabular text-right font-semibold`}>{formatNumber(l.balance, 3)} <span className="text-xs font-normal text-neutral-500">{it ? unitLabel(it.unit) : ""}</span></td>
+                <td className={`${td} text-neutral-600`}>{l.storageId ? store.get(l.storageId) : "—"}</td>
+              </tr>
+            );
+          })}
+          {shown.length === 0 && <tr><td colSpan={7} className="py-8 text-center text-neutral-500">No batches in stock.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]; data: Masters; itemType: ItemType; onOpen: (id: number) => void }) {
+  const { lang, unitLabel } = useI18n();
+  const items = data.items.filter((i) => i.itemType === itemType && (i.active || rows.find((r) => r.itemId === i.id && (r.onHand || r.expired))));
+  const byId = new Map(rows.map((r) => [r.itemId, r]));
+  const today = todayIST();
+  const th = "border-b border-neutral-200 px-4 py-2 text-left";
+  const td = "border-b border-neutral-100 px-4 py-2";
+  return (
+    <table className="w-full border-separate border-spacing-0 bg-white text-sm" data-testid="stock-table">
+      <thead className="sticky top-0 bg-neutral-100 text-xs uppercase tracking-wide text-neutral-600">
+        <tr>
+          <th className={th}>Item</th>
+          <th className={`${th} text-right`}>In stock</th>
+          <th className={`${th} text-right`}>Expiring soon</th>
+          <th className={`${th} text-right`}>Expired</th>
+          <th className={th}>Next expiry</th>
+          <th className={`${th} w-20 text-right`}>Lots</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((it) => {
+          const r = byId.get(it.id);
+          const left = r?.nextExpiry ? daysLeft(r.nextExpiry, today) : null;
+          return (
+            <tr key={it.id} onClick={() => onOpen(it.id)} className="cursor-pointer hover:bg-neutral-50" data-testid={`stock-row-${it.name}`}>
+              <td className={td}>
+                <span className="font-medium">{itemNames(it, lang).primary}</span>
+                {it.shelfLifeDays !== null && <span className="ml-2 text-xs text-neutral-400">lasts {it.shelfLifeDays} d</span>}
+              </td>
+              <td className={`${td} tabular text-right font-semibold`} data-testid="on-hand">
+                {r?.onHand ? formatNumber(r.onHand, 3) : <span className="font-normal text-neutral-400">0</span>} <span className="text-xs font-normal text-neutral-500">{unitLabel(it.unit)}</span>
+              </td>
+              <td className={`${td} tabular text-right`}>{r?.expiringSoon ? <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-900">{formatNumber(r.expiringSoon, 3)}</span> : ""}</td>
+              <td className={`${td} tabular text-right`}>{r?.expired ? <span className="rounded bg-red-100 px-2 py-0.5 text-red-800">{formatNumber(r.expired, 3)}</span> : ""}</td>
+              <td className={td}>
+                {r?.nextExpiry ? (
+                  <span className={left !== null && left <= 1 ? "text-amber-800" : "text-neutral-600"}>
+                    {new Date(`${r.nextExpiry}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                    <span className="ml-1 text-xs">({left === 0 ? "today" : left === 1 ? "tomorrow" : `in ${left} days`})</span>
+                  </span>
+                ) : (
+                  <span className="text-neutral-400">—</span>
+                )}
+              </td>
+              <td className={`${td} tabular text-right text-neutral-500`}>{r?.lotCount ?? 0}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+// ---------------- dialogs ----------------
+
+function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/40 p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal aria-label={title} className={`mt-8 w-full ${wide ? "max-w-2xl" : "max-w-lg"} rounded-xl bg-white shadow-2xl`}>
+        <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3">
+          <h2 className="text-lg font-semibold">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-2xl leading-none text-neutral-400">×</button>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+const field = "w-full rounded-md border border-neutral-300 px-3 py-2 text-base focus:border-brand focus:outline-none focus:ring-2 focus:ring-orange-100";
+const big = "rounded-md bg-brand px-5 py-2.5 text-base font-semibold text-white disabled:opacity-40";
+
+function ItemSelect({ items, value, onChange, testid }: { items: ItemDTO[]; value: number; onChange: (id: number) => void; testid: string }) {
+  const { lang } = useI18n();
+  return (
+    <select value={value || ""} onChange={(e) => onChange(Number(e.target.value))} className={field} data-testid={testid} required>
+      <option value="">Choose…</option>
+      {items.map((i) => (
+        <option key={i.id} value={i.id}>{itemNames(i, lang).primary} ({i.unit})</option>
+      ))}
+    </select>
+  );
+}
+
+/** Shared submit for every stock action: reliable send, offline-friendly message. */
+async function submitAction(url: string, body: unknown, label: string, onDone: (t: string) => Promise<void>, success: (r: { docNo: string; lotNo?: string }) => string) {
+  try {
+    const r = await send<{ docNo: string; lotNo?: string }>(url, "POST", body, label);
+    await onDone(success(r));
+    return null;
+  } catch (e) {
+    if (e instanceof QueuedOffline) {
+      await onDone("📶 No connection — saved on this computer. It will be recorded automatically when the internet is back.");
+      return null;
+    }
+    return errorText(e);
+  }
+}
+
+function ReceiveDialog({ data, itemType, onClose, onDone }: { data: Masters; itemType: ItemType; onClose: () => void; onDone: (t: string) => Promise<void> }) {
+  const { unitLabel } = useI18n();
+  const today = todayIST();
+  const [f, setF, clear] = useDraft(`receive.${itemType}`, { itemId: 0, qty: "", receivedOn: today, expiryDate: "", lotNo: "", storageId: 0, note: "" });
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const items = data.items.filter((i) => i.itemType === itemType && i.active);
+  const it = items.find((i) => i.id === f.itemId);
+  const autoExpiry = it?.shelfLifeDays != null ? addDaysLocal(f.receivedOn, it.shelfLifeDays) : "";
+  const opening = itemType === "finished_good";
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const error = await submitAction(
+      "/api/inventory/receive",
+      { itemId: f.itemId, qty: Number(f.qty), receivedOn: f.receivedOn, expiryDate: f.expiryDate || null, lotNo: f.lotNo || null, storageId: f.storageId || null, note: f.note || null },
+      `${opening ? "Opening stock" : "Received"} ${f.qty} ${it?.unit} ${it?.name}`,
+      async (t) => { clear(); await onDone(t); },
+      (r) => `✓ ${f.qty} ${it?.unit} ${it?.name} added to stock (lot ${r.lotNo}).`,
+    );
+    setErr(error);
+    setBusy(false);
+  }
+  return (
+    <Modal title={opening ? "Opening stock" : "Stock received"} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4" data-testid="receive-form">
+        <label className="block text-sm"><span className="mb-1 block font-medium">What came in?</span>
+          <ItemSelect items={items} value={f.itemId} onChange={(id) => setF({ ...f, itemId: id, storageId: items.find((i) => i.id === id)?.storageId ?? 0 })} testid="receive-item" />
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-sm"><span className="mb-1 block font-medium">How much?</span>
+            <div className="flex items-center gap-2">
+              <input required value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" className={`${field} tabular`} name="qty" />
+              <span className="text-neutral-500">{it ? unitLabel(it.unit) : ""}</span>
+            </div>
+          </label>
+          <label className="block text-sm"><span className="mb-1 block font-medium">Date received</span>
+            <input type="date" required max={today} value={f.receivedOn} onChange={(e) => setF({ ...f, receivedOn: e.target.value })} className={field} />
+          </label>
+        </div>
+        <details className="rounded-md border border-neutral-200 px-3 py-2 text-sm" open={!!f.expiryDate || !!f.lotNo}>
+          <summary className="cursor-pointer text-neutral-700">
+            Expiry: <b>{f.expiryDate || autoExpiry || "doesn't expire"}</b>
+            {!f.expiryDate && autoExpiry && <span className="text-neutral-500"> (from shelf life)</span>} · change / add lot number
+          </summary>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <label className="block"><span className="mb-1 block text-neutral-600">Expiry printed on the pack</span>
+              <input type="date" min={f.receivedOn} value={f.expiryDate} onChange={(e) => setF({ ...f, expiryDate: e.target.value })} className={field} />
+            </label>
+            <label className="block"><span className="mb-1 block text-neutral-600">Lot / batch no. (optional)</span>
+              <input value={f.lotNo} onChange={(e) => setF({ ...f, lotNo: e.target.value })} className={field} placeholder="auto" />
+            </label>
+            <label className="col-span-2 block"><span className="mb-1 block text-neutral-600">Kept in</span>
+              <select value={f.storageId || ""} onChange={(e) => setF({ ...f, storageId: Number(e.target.value) })} className={field}>
+                <option value="">—</option>
+                {data.storages.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </label>
+          </div>
+        </details>
+        <input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} className={field} placeholder="Note (supplier, bill no.) — optional" />
+        {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+        <button type="submit" disabled={busy || !f.itemId || !(Number(f.qty) > 0)} className={big}>Add to stock</button>
+      </form>
+    </Modal>
+  );
+}
+
+function addDaysLocal(day: string, n: number) {
+  const [y, m, d] = day.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return t.toISOString().slice(0, 10);
+}
+
+function ProduceDialog({ data, onClose, onDone }: { data: Masters; onClose: () => void; onDone: (t: string) => Promise<void> }) {
+  const { lang, unitLabel } = useI18n();
+  const today = todayIST();
+  const [f, setF, clear] = useDraft("produce", { itemId: 0, qty: "", date: today, lotNo: "", expiryDate: "" });
+  const [plan, setPlan] = useState<ProductionPlanDTO | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const products = data.items.filter((i) => i.itemType === "finished_good" && i.active);
+  const byId = useMemo(() => new Map(data.items.map((i) => [i.id, i])), [data.items]);
+  const it = byId.get(f.itemId);
+  const autoExpiry = it?.shelfLifeDays != null ? addDaysLocal(f.date, it.shelfLifeDays) : "";
+  const needExpiry = !!it && !autoExpiry && !f.expiryDate;
+
+  // live material check as they type
+  useEffect(() => {
+    if (!f.itemId || !(Number(f.qty) > 0)) return;
+    const ctl = new AbortController();
+    const id = setTimeout(async () => {
+      const r = await fetch("/api/inventory/produce/preview", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ itemId: f.itemId, qty: Number(f.qty), date: f.date }),
+        signal: ctl.signal,
+      }).catch(() => null);
+      if (r?.ok) setPlan((await r.json()).plan);
+    }, 300);
+    return () => {
+      clearTimeout(id);
+      ctl.abort();
+    };
+  }, [f.itemId, f.qty, f.date]);
+  const current = plan && plan.itemId === f.itemId && plan.qty === Number(f.qty) ? plan : null;
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const error = await submitAction(
+      "/api/inventory/produce",
+      { itemId: f.itemId, qty: Number(f.qty), date: f.date, lotNo: f.lotNo || null, expiryDate: f.expiryDate || null },
+      `Produced ${f.qty} ${it?.unit} ${it?.name}`,
+      async (t) => { clear(); await onDone(t); },
+      (r) => `✓ ${f.qty} ${it?.unit} ${it?.name} added as batch ${r.lotNo}${f.expiryDate || autoExpiry ? ` (best before ${f.expiryDate || autoExpiry})` : ""}; materials taken out of stock.`,
+    );
+    setErr(error);
+    setBusy(false);
+  }
+  return (
+    <Modal title="Record production" onClose={onClose} wide>
+      <form onSubmit={submit} className="space-y-4" data-testid="produce-form">
+        <div className="grid grid-cols-3 gap-3">
+          <label className="col-span-3 block text-sm sm:col-span-1"><span className="mb-1 block font-medium">What was made?</span>
+            <ItemSelect items={products} value={f.itemId} onChange={(id) => setF({ ...f, itemId: id })} testid="produce-item" />
+          </label>
+          <label className="block text-sm"><span className="mb-1 block font-medium">How much?</span>
+            <div className="flex items-center gap-2">
+              <input required value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" className={`${field} tabular`} name="qty" />
+              <span className="text-neutral-500">{it ? unitLabel(it.unit) : ""}</span>
+            </div>
+          </label>
+          <label className="block text-sm"><span className="mb-1 block font-medium">Date</span>
+            <input type="date" required max={today} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} className={field} />
+          </label>
+        </div>
+        {it && (
+          <div className={`grid grid-cols-2 gap-3 rounded-md border px-3 py-2 text-sm ${needExpiry ? "border-amber-300 bg-amber-50" : "border-neutral-200"}`} data-testid="produce-batch">
+            <label className="block"><span className="mb-1 block font-medium">Batch no.</span>
+              <input value={f.lotNo} onChange={(e) => setF({ ...f, lotNo: e.target.value })} placeholder="automatic" className={field} />
+            </label>
+            <label className="block"><span className="mb-1 block font-medium">Best before (expiry)</span>
+              <input type="date" min={f.date} value={f.expiryDate} required={!autoExpiry} onChange={(e) => setF({ ...f, expiryDate: e.target.value })} className={field} data-testid="produce-expiry" />
+              <span className="mt-1 block text-xs text-neutral-500">
+                {f.expiryDate ? "Set by you" : autoExpiry ? `${new Date(`${autoExpiry}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} — from shelf life (${it.shelfLifeDays} days)` : "Required: this product has no shelf life set"}
+              </span>
+            </label>
+          </div>
+        )}
+        {current && !current.bom && <p className="rounded bg-amber-50 px-3 py-2 text-sm text-amber-900">{it?.name} has no recipe yet. Add one in Bill of Materials first, so the app knows what it uses.</p>}
+        {current?.bom && (
+          <div data-testid="produce-plan">
+            <p className="mb-2 text-sm text-neutral-600">This will take out of stock (recipe v{current.bom.version}):</p>
+            <table className="w-full text-sm">
+              <tbody>
+                {current.lines.map((l) => {
+                  const c = byId.get(l.componentId)!;
+                  return (
+                    <tr key={l.componentId} className={`border-b border-neutral-100 ${l.shortage ? "bg-red-50" : ""}`}>
+                      <td className="py-1.5">{l.shortage ? "✗" : "✓"} {itemNames(c, lang).primary}</td>
+                      <td className="tabular text-right">{formatNumber(l.required, 3)} {unitLabel(c.unit)}</td>
+                      <td className="tabular w-48 text-right text-xs text-neutral-500">{l.shortage ? <span className="font-semibold text-red-700">short by {formatNumber(l.shortage, 3)}</span> : `${formatNumber(l.available, 3)} in stock`}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {!current.ok && <p className="mt-2 text-sm text-red-700">Not enough stock for the items marked ✗. Record the stock received first, or make a smaller quantity.</p>}
+          </div>
+        )}
+        {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+        <button type="submit" disabled={busy || !current?.ok || needExpiry} className={big} data-testid="produce-submit">Record production</button>
+      </form>
+    </Modal>
+  );
+}
+
+function IssueDialog({ data, itemType, stock, onClose, onDone }: { data: Masters; itemType: ItemType; stock: StockRowDTO[]; onClose: () => void; onDone: (t: string) => Promise<void> }) {
+  const { unitLabel } = useI18n();
+  const today = todayIST();
+  const [f, setF, clear] = useDraft(`issue.${itemType}`, { itemId: 0, qty: "", date: today, note: itemType === "finished_good" ? "Sold at counter" : "" });
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const items = data.items.filter((i) => i.itemType === itemType && (stock.find((s) => s.itemId === i.id)?.onHand ?? 0) > 0);
+  const it = items.find((i) => i.id === f.itemId);
+  const available = stock.find((s) => s.itemId === f.itemId)?.onHand ?? 0;
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const error = await submitAction(
+      "/api/inventory/issue",
+      { itemId: f.itemId, qty: Number(f.qty), date: f.date, note: f.note || null },
+      `Issued ${f.qty} ${it?.unit} ${it?.name}`,
+      async (t) => { clear(); await onDone(t); },
+      () => `✓ ${f.qty} ${it?.unit} ${it?.name} taken out of stock (oldest expiry first).`,
+    );
+    setErr(error);
+    setBusy(false);
+  }
+  return (
+    <Modal title={itemType === "finished_good" ? "Sold / given out" : "Issue / use"} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4" data-testid="issue-form">
+        <label className="block text-sm"><span className="mb-1 block font-medium">Which item?</span>
+          <ItemSelect items={items} value={f.itemId} onChange={(id) => setF({ ...f, itemId: id })} testid="issue-item" />
+          {items.length === 0 && <span className="mt-1 block text-xs text-neutral-500">Nothing in stock yet.</span>}
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-sm"><span className="mb-1 block font-medium">How much?</span>
+            <div className="flex items-center gap-2">
+              <input required value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" className={`${field} tabular`} name="qty" />
+              <span className="text-neutral-500">{it ? unitLabel(it.unit) : ""}</span>
+            </div>
+            {it && <span className={`mt-1 block text-xs ${Number(f.qty) > available ? "text-red-700" : "text-neutral-500"}`}>{formatNumber(available, 3)} usable in stock</span>}
+          </label>
+          <label className="block text-sm"><span className="mb-1 block font-medium">Date</span>
+            <input type="date" required max={today} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} className={field} />
+          </label>
+        </div>
+        <input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} className={field} placeholder="Reason / where it went (optional)" />
+        {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+        <button type="submit" disabled={busy || !f.itemId || !(Number(f.qty) > 0) || Number(f.qty) > available} className={big}>Take out of stock</button>
+      </form>
+    </Modal>
+  );
+}
+
+// ---------------- lots, expired, history ----------------
+
+function LotsDrawer({ itemId, data, onClose, onChanged }: { itemId: number; data: Masters; onClose: () => void; onChanged: () => Promise<void> }) {
+  const { lang, unitLabel } = useI18n();
+  const { can } = useSession();
+  const [lots, setLots] = useState<LotDTO[] | null>(null);
+  const [fix, setFix] = useState<{ lotId: number; counted: string; reason: string } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const it = data.items.find((i) => i.id === itemId)!;
+  const store = new Map(data.storages.map((s) => [s.id, s.name]));
+  const today = todayIST();
+
+  const load = useCallback(async () => {
+    const r = await fetch(`/api/inventory/lots?itemId=${itemId}`);
+    setLots(r.ok ? (await r.json()).lots : []);
+  }, [itemId]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
+    void load();
+  }, [load]);
+
+  async function saveFix(lot: LotDTO) {
+    if (!fix) return;
+    const diff = Number(fix.counted) - lot.balance;
+    if (!diff) return setFix(null);
+    try {
+      await send("/api/inventory/adjust", "POST", { lotId: lot.lotId, qty: diff, reason: fix.reason || "Physical count" }, `Count correction ${it.name} lot ${lot.lotNo}`);
+      setFix(null);
+      await load();
+      await onChanged();
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  }
+
+  return (
+    <Modal title={`${itemNames(it, lang).primary} — lots`} onClose={onClose} wide>
+      <p className="mb-3 text-sm text-neutral-600">Each delivery or production run is a lot with its own expiry. Stock is used oldest-expiry first.</p>
+      {err && <p role="alert" className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+      <table className="w-full text-sm" data-testid="lots-table">
+        <thead className="text-left text-xs uppercase text-neutral-500">
+          <tr><th className="py-1">Lot</th><th>Received</th><th>Expires</th><th>Kept in</th><th className="text-right">Qty</th><th /></tr>
+        </thead>
+        <tbody>
+          {lots?.map((l) => {
+            const left = daysLeft(l.expiryDate, today);
+            return (
+              <tr key={l.lotId} className="border-t border-neutral-100">
+                <td className="py-1.5 font-mono text-xs">{l.lotNo}</td>
+                <td>{l.receivedOn}</td>
+                <td className={left !== null && left < 0 ? "font-semibold text-red-700" : ""}>{l.expiryDate ?? "—"}{left !== null && left < 0 && " (expired)"}</td>
+                <td className="text-neutral-600">{l.storageId ? store.get(l.storageId) : "—"}</td>
+                <td className="tabular text-right">
+                  {fix?.lotId === l.lotId ? (
+                    <input autoFocus value={fix.counted} onChange={(e) => setFix({ ...fix, counted: e.target.value.replace(/[^0-9.]/g, "") })} className="tabular w-24 rounded border border-neutral-300 px-2 py-1 text-right" aria-label="Counted quantity" />
+                  ) : (
+                    <>{formatNumber(l.balance, 3)} {unitLabel(it.unit)}</>
+                  )}
+                </td>
+                <td className="pl-2 text-right">
+                  {can("inventory.adjust") && (fix?.lotId === l.lotId ? (
+                    <span className="flex items-center gap-1">
+                      <input value={fix.reason} onChange={(e) => setFix({ ...fix, reason: e.target.value })} placeholder="reason" className="w-28 rounded border border-neutral-300 px-2 py-1 text-xs" />
+                      <button type="button" onClick={() => void saveFix(l)} className="rounded bg-brand px-2 py-1 text-xs text-white">Save</button>
+                    </span>
+                  ) : (
+                    <button type="button" onClick={() => setFix({ lotId: l.lotId, counted: String(l.balance), reason: "" })} className="text-xs text-brand hover:underline">Correct count</button>
+                  ))}
+                </td>
+              </tr>
+            );
+          })}
+          {lots?.length === 0 && <tr><td colSpan={6} className="py-6 text-center text-neutral-500">No stock.</td></tr>}
+        </tbody>
+      </table>
+    </Modal>
+  );
+}
+
+function ExpiredTab({ lots, data, onDone }: { lots: LotDTO[]; data: Masters; onDone: (t: string) => Promise<void> }) {
+  const { lang, unitLabel } = useI18n();
+  const { can } = useSession();
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [err, setErr] = useState<string | null>(null);
+  const byId = new Map(data.items.map((i) => [i.id, i]));
+  const TYPE = { finished_good: "Finished good", raw_material: "Raw material", packing_material: "Packing" } as const;
+  const today = todayIST();
+
+  async function writeOff() {
+    const ids = [...sel];
+    if (!ids.length || !window.confirm(`Write off ${ids.length} expired lot${ids.length > 1 ? "s" : ""}? They will be removed from stock (the record is kept).`)) return;
+    try {
+      const r = await send<{ count: number }>("/api/inventory/writeoff", "POST", { lotIds: ids }, `Write off ${ids.length} expired lots`);
+      setSel(new Set());
+      await onDone(`✓ ${r.count} expired lot${r.count > 1 ? "s" : ""} written off.`);
+    } catch (e) {
+      setErr(e instanceof QueuedOffline ? e.message : errorText(e));
+    }
+  }
+
+  if (!lots.length) return <p className="p-10 text-center text-neutral-500" data-testid="no-expired">Nothing has expired. 👍</p>;
+  return (
+    <div className="p-4">
+      <div className="mb-3 flex items-center gap-3">
+        <p className="text-sm text-neutral-700">These lots are past their expiry date. They are <b>not</b> used for sales or production. Dispose of them and write them off.</p>
+        {can("inventory.adjust") && (
+          <button type="button" disabled={!sel.size} onClick={() => void writeOff()} className="ml-auto rounded bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40" data-testid="btn-writeoff">
+            Write off selected ({sel.size})
+          </button>
+        )}
+      </div>
+      {err && <p role="alert" className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+      <table className="w-full border-separate border-spacing-0 bg-white text-sm" data-testid="expired-table">
+        <thead className="bg-neutral-100 text-left text-xs uppercase text-neutral-600">
+          <tr>
+            <th className="w-10 px-3 py-2">
+              {can("inventory.adjust") && <input type="checkbox" aria-label="Select all" checked={sel.size === lots.length} onChange={(e) => setSel(e.target.checked ? new Set(lots.map((l) => l.lotId)) : new Set())} />}
+            </th>
+            <th className="px-3 py-2">Item</th><th className="px-3 py-2">Type</th><th className="px-3 py-2">Lot</th><th className="px-3 py-2">Expired on</th><th className="px-3 py-2 text-right">Qty</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lots.map((l) => {
+            const it = byId.get(l.itemId)!;
+            return (
+              <tr key={l.lotId} className="border-b border-neutral-100">
+                <td className="px-3 py-1.5">
+                  {can("inventory.adjust") && <input type="checkbox" aria-label={`Select ${it.name} ${l.lotNo}`} checked={sel.has(l.lotId)} onChange={(e) => { const n = new Set(sel); if (e.target.checked) n.add(l.lotId); else n.delete(l.lotId); setSel(n); }} />}
+                </td>
+                <td className="px-3 py-1.5 font-medium">{itemNames(it, lang).primary}</td>
+                <td className="px-3 py-1.5 text-neutral-600">{TYPE[it.itemType]}</td>
+                <td className="px-3 py-1.5 font-mono text-xs">{l.lotNo}</td>
+                <td className="px-3 py-1.5 text-red-700">{l.expiryDate} <span className="text-xs">({-(daysLeft(l.expiryDate, today) ?? 0)} days ago)</span></td>
+                <td className="tabular px-3 py-1.5 text-right">{formatNumber(l.balance, 3)} {unitLabel(it.unit)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function HistoryTab({ data }: { data: Masters }) {
+  const { lang, unitLabel } = useI18n();
+  const today = todayIST();
+  const [from, setFrom] = useState(addDaysLocal(today, -30));
+  const [to, setTo] = useState(today);
+  const [type, setType] = useState<"" | ItemType>("");
+  const [moves, setMoves] = useState<MoveDTO[]>([]);
+  const byId = new Map(data.items.map((i) => [i.id, i]));
+  useEffect(() => {
+    const ctl = new AbortController();
+    void fetch(`/api/inventory/moves?from=${from}&to=${to}${type ? `&type=${type}` : ""}`, { signal: ctl.signal })
+      .then((r) => r.json())
+      .then((b) => setMoves(b.moves ?? []))
+      .catch(() => {});
+    return () => ctl.abort();
+  }, [from, to, type]);
+  return (
+    <div className="p-4">
+      <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
+        <label className="flex items-center gap-1">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="rounded border border-neutral-300 px-2 py-1" /></label>
+        <label className="flex items-center gap-1">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="rounded border border-neutral-300 px-2 py-1" /></label>
+        <select value={type} onChange={(e) => setType(e.target.value as ItemType | "")} className="rounded border border-neutral-300 px-2 py-1">
+          <option value="">All items</option>
+          <option value="finished_good">Finished goods</option>
+          <option value="raw_material">Raw materials</option>
+          <option value="packing_material">Packing materials</option>
+        </select>
+        <span className="text-neutral-500">Every stock change is recorded here and never edited.</span>
+      </div>
+      <table className="w-full border-separate border-spacing-0 bg-white text-sm" data-testid="history-table">
+        <thead className="bg-neutral-100 text-left text-xs uppercase text-neutral-600">
+          <tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">What happened</th><th className="px-3 py-2">Item</th><th className="px-3 py-2">Lot</th><th className="px-3 py-2 text-right">Qty</th><th className="px-3 py-2">By</th><th className="px-3 py-2">Ref.</th></tr>
+        </thead>
+        <tbody>
+          {moves.map((m) => {
+            const it = byId.get(m.itemId);
+            return (
+              <tr key={m.id} className="border-b border-neutral-100">
+                <td className="px-3 py-1.5">{m.date}</td>
+                <td className="px-3 py-1.5">{MOVE_LABEL[m.type]}{m.note && <span className="block text-xs text-neutral-500">{m.note}</span>}</td>
+                <td className="px-3 py-1.5">{it ? itemNames(it, lang).primary : m.itemId}</td>
+                <td className="px-3 py-1.5 font-mono text-xs">{m.lotNo}</td>
+                <td className={`tabular px-3 py-1.5 text-right ${m.qty < 0 ? "text-red-700" : "text-emerald-700"}`}>{m.qty > 0 ? "+" : ""}{formatNumber(m.qty, 3)} {it ? unitLabel(it.unit) : ""}</td>
+                <td className="px-3 py-1.5 text-neutral-600">{m.createdBy}</td>
+                <td className="px-3 py-1.5 font-mono text-xs text-neutral-500">{m.docNo}</td>
+              </tr>
+            );
+          })}
+          {moves.length === 0 && <tr><td colSpan={7} className="py-8 text-center text-neutral-500">No stock changes in this period.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}

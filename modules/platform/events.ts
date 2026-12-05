@@ -1,0 +1,29 @@
+/**
+ * Business events: facts an operation publishes so other modules can react without the operation
+ * knowing them (e.g. the books). Payloads carry everything a subscriber needs, so subscribers
+ * never read the publisher's tables. Values are in rupees; a stock value is positive when stock
+ * went out and negative when it came back.
+ */
+export type DomainEvent =
+  | { type: "sales.day_closed"; date: string; ref: string; amount: number }
+  | { type: "sales.day_reopened"; ref: string }
+  | {
+      type: "procurement.goods_received";
+      date: string;
+      ref: string;
+      from: { kind: "vendor"; supplierId: number; name: string } | { kind: "donor"; name: string };
+      value: StockValue;
+    }
+  | { type: "inventory.materials_out"; date: string; ref: string; reason: "production" | "issue" | "expiry" | "count"; value: StockValue };
+
+/** Value split by the stock account it belongs to. */
+export interface StockValue {
+  raw: number;
+  packing: number;
+}
+
+/** Who caused the event, in which entity. */
+export interface EventContext {
+  orgId: number;
+  username: string;
+}

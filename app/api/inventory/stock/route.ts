@@ -1,8 +1,8 @@
 import { connection } from "next/server";
-import { NO_PARAMS, guarded } from "@/lib/api";
-import { stockOverview } from "@/lib/inventory";
-import { ApiError } from "@/lib/repo";
-import type { ItemType } from "@/lib/types";
+import { ApiError, NO_PARAMS } from "@/modules/platform";
+import { guarded } from "@/modules/identity";
+import { stockOverview } from "@/modules/inventory";
+import type { ItemType } from "@/modules/catalog/client";
 
 const TYPES: ItemType[] = ["finished_good", "raw_material", "packing_material"];
 

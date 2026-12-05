@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { body, open } from "@/lib/api";
-import { switchUser } from "@/lib/auth";
+import { body } from "@/modules/platform";
+import { open, switchUser } from "@/modules/identity";
 
 /** POC only (AUTH_REQUIRED=false): become another user to test their role. */
 export const POST = open(async (req) => {

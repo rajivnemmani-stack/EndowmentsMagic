@@ -1,4 +1,9 @@
-import { body, guarded } from "@/lib/api";
-import { ReceiveInput, receive } from "@/lib/inventory";
+import { atomicOnce, body, idempotencyKey } from "@/modules/platform";
+import { guarded } from "@/modules/identity";
+import { ReceiveInput, receive } from "@/modules/inventory";
 
-export const POST = guarded("inventory.move", async (req, me) => receive(me, await body(req, ReceiveInput)));
+/** Safe to retry: the Idempotency-Key header makes a repeat return the first result. */
+export const POST = guarded("inventory.move", async (req, me) => {
+  const input = await body(req, ReceiveInput);
+  return atomicOnce(me, idempotencyKey(req), "inventory.receive", (tx) => receive(tx, me, input));
+});

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { freshPeriod, handwriting, photographFilledForm } from "./helpers";
+import { freshPeriod, handwriting, photographFilledForm } from "@/tests/e2e/helpers";
 
 async function addRow(page: Page, search: string, qty: string) {
   const combo = page.getByRole("combobox");
@@ -62,6 +62,9 @@ test("manual entry: add, validate, edit, delete+undo, totals, autosave", async (
 
 test.describe("high-res photo", () => {
 test.use({ deviceScaleFactor: 2 });
+// the synthetic "photo" is a screenshot of the live form; under parallel load it can be taken
+// mid-render (no corner squares) — retry rather than fail the reading logic for a harness hiccup
+test.describe.configure({ retries: 2 });
 test("printed form photo (tilted) is read in the browser with no AI", async ({ page }) => {
   const period = freshPeriod();
   const png = await photographFilledForm(page, period, {

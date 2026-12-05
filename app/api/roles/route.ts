@@ -1,7 +1,11 @@
-import { body, guarded } from "@/lib/api";
-import { RoleInput, createRole, listRoles } from "@/lib/users";
+import { body, idempotencyKey, replayable } from "@/modules/platform";
+import { createRole, guarded, listRoles, RoleInput } from "@/modules/identity";
 
 export const POST = guarded("users.manage", async (req, me) => {
-  await createRole(me, await body(req, RoleInput));
+  const input = await body(req, RoleInput);
+  await replayable(me, idempotencyKey(req), "roles.create", async () => {
+    await createRole(me, input);
+    return { ok: true };
+  });
   return { roles: await listRoles(me) };
 });

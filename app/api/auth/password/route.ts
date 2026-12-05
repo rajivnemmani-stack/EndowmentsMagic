@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { body, guarded } from "@/lib/api";
-import { changeOwnPassword } from "@/lib/auth";
+import { body } from "@/modules/platform";
+import { changeOwnPassword, guarded } from "@/modules/identity";
 
 /** POST /api/auth/password { current, next } — change your own password. */
 export const POST = guarded(

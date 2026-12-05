@@ -1,0 +1,127 @@
+"use client";
+import { AuditLine, errorText, send } from "@/modules/platform/client";
+import { useState } from "react";
+import { useSession } from "@/modules/identity/client";
+import type { SupplierDTO } from "../types";
+
+/** Vendor master: who we buy from. Never deleted (receipts and orders refer to them) — deactivate instead. */
+/** What the vendor list needs: the vendors, and which items each one usually supplies. */
+interface VendorsData {
+  data: { suppliers: SupplierDTO[]; items: { id: number; name: string; preferredSupplierId: number | null }[] };
+  reload: () => Promise<void>;
+}
+
+export function VendorsTab({ ctx }: { ctx: VendorsData }) {
+  const { data, reload } = ctx;
+  const { can } = useSession();
+  const readOnly = !can("purchases.edit");
+  const [editing, setEditing] = useState<number | "new" | null>(null);
+  const [q, setQ] = useState("");
+  const [showInactive, setShowInactive] = useState(false);
+  const supplies = (id: number) => data.items.filter((i) => i.preferredSupplierId === id);
+  const shown = data.suppliers.filter((s) => (showInactive || s.active) && (!q || `${s.name} ${s.contactPerson ?? ""} ${s.phone ?? ""}`.toLowerCase().includes(q.toLowerCase())));
+  const current = typeof editing === "number" ? data.suppliers.find((s) => s.id === editing) : undefined;
+
+  return (
+    <div className="flex h-full min-h-0">
+      <section className="flex min-w-0 flex-1 flex-col bg-white">
+        <div className="flex flex-wrap items-center gap-3 border-b border-neutral-200 px-4 py-2 text-sm">
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search vendor, person or mobile…" className="w-72 rounded border border-neutral-300 px-2 py-1.5" />
+          <label className="flex items-center gap-1.5"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show inactive</label>
+          {!readOnly && <button type="button" onClick={() => setEditing("new")} className="ml-auto rounded bg-brand px-3 py-1.5 font-semibold text-white" data-testid="vendor-new">+ New vendor</button>}
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table className="w-full border-separate border-spacing-0 text-sm" data-testid="vendors-table">
+            <thead className="sticky top-0 bg-neutral-100 text-left text-xs uppercase tracking-wide text-neutral-600">
+              <tr>{["Vendor", "Contact", "Mobile / WhatsApp", "Usually supplies", "Status"].map((h) => <th key={h} className="border-b border-neutral-200 px-3 py-2">{h}</th>)}</tr>
+            </thead>
+            <tbody>
+              {shown.map((s) => {
+                const sup = supplies(s.id);
+                return (
+                  <tr key={s.id} onClick={() => setEditing(s.id)} className={`cursor-pointer ${editing === s.id ? "bg-orange-50" : "hover:bg-neutral-50"} ${s.active ? "" : "text-neutral-400"}`} data-testid={`vendor-row-${s.name}`}>
+                    <td className="border-b border-neutral-100 px-3 py-2 font-medium">{s.name}{s.gstin && <div className="font-mono text-xs text-neutral-500">GSTIN {s.gstin}</div>}</td>
+                    <td className="border-b border-neutral-100 px-3 py-2">{s.contactPerson ?? "—"}</td>
+                    <td className="border-b border-neutral-100 px-3 py-2">{s.phone ?? <span className="text-amber-700">add number</span>}</td>
+                    <td className="border-b border-neutral-100 px-3 py-2 text-neutral-600">{sup.length ? `${sup.slice(0, 3).map((i) => i.name).join(", ")}${sup.length > 3 ? ` +${sup.length - 3}` : ""}` : "—"}</td>
+                    <td className="border-b border-neutral-100 px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-xs ${s.active ? "bg-emerald-50 text-emerald-700" : "bg-neutral-100 text-neutral-500"}`}>{s.active ? "Active" : "Inactive"}</span></td>
+                  </tr>
+                );
+              })}
+              {shown.length === 0 && <tr><td colSpan={5} className="py-10 text-center text-neutral-500">No vendors yet.</td></tr>}
+            </tbody>
+          </table>
+          <p className="px-4 py-3 text-xs text-neutral-500">Which vendor usually supplies a material (and at what price) is set on the material itself, in Masters → Raw / Packing Materials.</p>
+        </div>
+      </section>
+      {editing !== null && (
+        <VendorForm key={String(editing)} vendor={current} readOnly={readOnly} onClose={() => setEditing(null)} onSaved={async () => { await reload(); setEditing(null); }} />
+      )}
+    </div>
+  );
+}
+
+function VendorForm({ vendor, readOnly, onClose, onSaved }: { vendor?: SupplierDTO; readOnly: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [f, setF] = useState({
+    name: vendor?.name ?? "",
+    contactPerson: vendor?.contactPerson ?? "",
+    phone: vendor?.phone ?? "",
+    email: vendor?.email ?? "",
+    address: vendor?.address ?? "",
+    gstin: vendor?.gstin ?? "",
+    notes: vendor?.notes ?? "",
+    active: vendor?.active ?? true,
+  });
+  const [err, setErr] = useState<string | null>(null);
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    try {
+      if (vendor) await send(`/api/suppliers/${vendor.id}`, "PUT", f, `Update vendor ${f.name}`);
+      else await send("/api/suppliers", "POST", f, `Add vendor ${f.name}`);
+      await onSaved();
+    } catch (e2) {
+      setErr(errorText(e2));
+    }
+  }
+  const field = "w-full rounded border border-neutral-300 px-2 py-1.5 text-sm disabled:bg-neutral-50";
+  return (
+    <aside className="w-[24rem] shrink-0 overflow-auto border-l border-neutral-200 bg-white">
+      <form onSubmit={save} className="space-y-3 p-4" data-testid="vendor-form" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold">{vendor ? vendor.name : "New vendor"}</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-neutral-400">×</button>
+        </div>
+        <fieldset disabled={readOnly} className="space-y-3">
+          <L label="Vendor / shop name *"><input autoFocus required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={field} name="name" /></L>
+          <div className="grid grid-cols-2 gap-2">
+            <L label="Contact person"><input value={f.contactPerson} onChange={(e) => setF({ ...f, contactPerson: e.target.value })} className={field} /></L>
+            <L label="Mobile / WhatsApp"><input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} inputMode="tel" className={field} name="phone" placeholder="98xxxxxxxx" /></L>
+          </div>
+          <L label="Email"><input value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} type="email" className={field} /></L>
+          <L label="Address"><textarea value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} rows={2} className={field} /></L>
+          <L label="GSTIN (optional)"><input value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase() })} maxLength={15} className={`${field} font-mono`} /></L>
+          <L label="Notes"><input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} className={field} placeholder="e.g. delivers on Mondays" /></L>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active</label>
+        </fieldset>
+        {vendor && <AuditLine className="block text-xs text-neutral-500" updatedBy={vendor.updatedBy} updatedAt={vendor.updatedAt} />}
+        {err && <p role="alert" className="rounded bg-red-50 px-2 py-1.5 text-sm text-red-700">{err}</p>}
+        {!readOnly && (
+          <div className="flex gap-2 pt-1">
+            <button type="submit" className="rounded bg-brand px-4 py-1.5 text-sm font-semibold text-white" data-testid="vendor-save">Save</button>
+            <button type="button" onClick={onClose} className="rounded border border-neutral-300 px-3 py-1.5 text-sm">Cancel</button>
+          </div>
+        )}
+      </form>
+    </aside>
+  );
+}
+
+function L({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block text-sm">
+      <span className="mb-1 block text-neutral-600">{label}</span>
+      {children}
+    </label>
+  );
+}

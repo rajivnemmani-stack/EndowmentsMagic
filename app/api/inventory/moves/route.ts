@@ -1,8 +1,9 @@
 import { connection } from "next/server";
-import { NO_PARAMS, guarded } from "@/lib/api";
-import { isDay } from "@/lib/dates";
-import { listMoves } from "@/lib/inventory";
-import type { ItemType } from "@/lib/types";
+import { NO_PARAMS } from "@/modules/platform";
+import { guarded } from "@/modules/identity";
+import { isDay } from "@/modules/platform/client";
+import { listMoves } from "@/modules/inventory";
+import type { ItemType } from "@/modules/catalog/client";
 
 /** GET /api/inventory/moves?type=&itemId=&from=&to= → stock ledger, newest first. */
 const load = guarded("inventory.view", async (req, me) => {

@@ -9,9 +9,9 @@
  */
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import path from "node:path";
-import { DEMO_ITEMS } from "../db/seed-data";
-import { PROVIDERS, aiReadSheet, type ProviderName } from "../lib/ocr/ai-core";
-import type { ItemDTO } from "../lib/types";
+import { DEMO_ITEMS } from "@/modules/onboarding/demo-data";
+import { PROVIDERS, aiReadSheet, type ProviderName } from "@/modules/capture/ocr/ai-core";
+import type { ItemDTO } from "@/modules/catalog/types";
 
 const dir = process.argv[2];
 if (!dir || !existsSync(dir)) {
@@ -22,7 +22,7 @@ if (!dir || !existsSync(dir)) {
 const items: ItemDTO[] = DEMO_ITEMS.map((it, i) => ({
   id: i + 1, code: null, name: it.name, nameLocal: it.nameLocal, categoryId: null, unitId: 0,
   unit: it.unit, allowDecimal: it.unit !== "pcs", active: true, sortOrder: i,
-  itemType: "finished_good" as const, shelfLifeDays: null, storageId: null,
+  itemType: "finished_good" as const, shelfLifeDays: null, storageId: null, salePrice: null, purchasePrice: null, preferredSupplierId: null, updatedBy: "system", updatedAt: "2026-04-01T00:00:00.000Z",
 }));
 const byName = new Map(items.map((i) => [i.name.toLowerCase(), i]));
 const MIME: Record<string, string> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allocateFEFO, daysLeft, isExpired, soonWindow } from "@/lib/inventory-math";
+import { allocateFEFO, daysLeft, isExpired, soonWindow } from "@/modules/inventory/inventory-math";
 
 const lots = [
   { lotId: 1, balance: 5, expiryDate: "2026-12-20", receivedOn: "2026-11-01" },
@@ -29,5 +29,18 @@ describe("expiry", () => {
     expect(soonWindow(1)).toBe(1);
     expect(soonWindow(15)).toBe(3);
     expect(soonWindow(365)).toBe(30);
+  });
+});
+
+describe("FEFO on a back-dated day", () => {
+  it("never takes from a batch made after that day", () => {
+    const lots = [
+      { lotId: 1, itemId: 1, lotNo: "A", receivedOn: "2026-12-01", expiryDate: "2026-12-20", balance: 5 },
+      { lotId: 2, itemId: 1, lotNo: "B", receivedOn: "2026-12-04", expiryDate: "2026-12-09", balance: 50 },
+    ];
+    const r = allocateFEFO(lots, 10, "2026-12-03");
+    expect(r.allocations).toEqual([{ lotId: 1, qty: 5 }]);
+    expect(r.shortage).toBe(5);
+    expect(allocateFEFO(lots, 10, "2026-12-04").allocations[0].lotId).toBe(2); // earliest expiry first once both exist
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { grossPerBatch, perUnit, requirement } from "@/lib/bom-math";
+import { grossPerBatch, perUnit, requirement } from "@/modules/bom/bom-math";
 
 describe("BOM consumption", () => {
   const ghee = { componentId: 1, qty: 2.5, wastagePct: 2 };

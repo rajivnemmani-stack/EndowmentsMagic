@@ -1,7 +1,7 @@
-import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { requireUser } from "@/lib/auth";
-import { ApiError, errorResponse, saveLines } from "@/lib/repo";
+import { guarded } from "@/modules/identity";
+import { body, idParam } from "@/modules/platform";
+import { saveLines } from "@/modules/planning";
 
 const Body = z.object({
   lines: z
@@ -18,14 +18,6 @@ const Body = z.object({
 });
 
 /** PUT /api/sheets/:id/lines — autosave the full list (display order, top first). */
-export async function PUT(req: NextRequest, ctx: RouteContext<"/api/sheets/[id]/lines">) {
-  try {
-    const me = await requireUser("projections.edit");
-    const id = Number((await ctx.params).id);
-    const parsed = Body.safeParse(await req.json().catch(() => null));
-    if (!parsed.success) throw new ApiError(400, "bad_body", parsed.error.message);
-    return Response.json({ sheet: await saveLines(id, parsed.data.lines, me.username) });
-  } catch (e) {
-    return errorResponse(e);
-  }
-}
+export const PUT = guarded("projections.edit", async (req, me, ctx: RouteContext<"/api/sheets/[id]/lines">) => ({
+  sheet: await saveLines(me, idParam((await ctx.params).id), (await body(req, Body)).lines),
+}));

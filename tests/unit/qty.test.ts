@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseQty, sanitizeQtyInput, validateQtyNumber } from "@/lib/qty";
+import { parseQty, sanitizeQtyInput, validateQtyNumber } from "@/modules/platform/qty";
 
 describe("parseQty", () => {
   it.each([

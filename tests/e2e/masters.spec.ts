@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { freshPeriod } from "./helpers";
+import { freshPeriod } from "@/tests/e2e/helpers";
 
 test("item master: add, edit, reorder, deactivate — flows into projections and the printed form", async ({ page }) => {
   const name = `Pongal ${Date.now() % 100000}`;
-  await page.goto("/items");
+  await page.goto("/masters/finished-goods");
   await expect(page.getByTestId("items-table")).toContainText("Laddu");
 
   // add (form stays open for the next item)
@@ -37,10 +37,10 @@ test("item master: add, edit, reorder, deactivate — flows into projections and
   await page.getByRole("combobox").fill(name.slice(0, 9));
   await expect(page.getByRole("option", { name: new RegExp(name) })).toBeVisible();
   await page.goto(`/forms/${period}`);
-  await expect(page.getByText(name)).toBeVisible();
+  await expect(page.getByText(name).first()).toBeVisible();
 
   // deactivate → gone from new sheets, still listed (greyed) under "show inactive"
-  await page.goto("/items");
+  await page.goto("/masters/finished-goods");
   await page.getByTestId(`item-row-${name}`).click();
   await form.locator('input[name="active"]').uncheck();
   await form.getByRole("button", { name: "Save" }).click();
@@ -53,21 +53,22 @@ test("item master: add, edit, reorder, deactivate — flows into projections and
 });
 
 test("an item used in a projection cannot be deleted, only deactivated", async ({ page, request }) => {
-  await page.goto("/items");
-  await page.getByTestId("item-row-Laddu").click();
   const period = freshPeriod();
   const { sheet, items } = await (await request.get(`/api/sheets?period=${period}`)).json();
   const laddu = items.find((i: { name: string }) => i.name === "Laddu");
   await request.put(`/api/sheets/${sheet.id}/lines`, { data: { lines: [{ itemId: laddu.id, qty: 5, source: "manual", confidence: null, needsReview: false }] } });
-  page.once("dialog", (d) => d.accept());
-  await page.getByTestId("item-form").getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByTestId("item-form").getByRole("alert")).toContainText(/deactivate it instead/);
+  await page.goto("/masters/finished-goods");
+  await page.getByTestId("item-row-Laddu").click();
+  // no delete button; the form explains how to retire it instead
+  await expect(page.getByTestId("delete-area")).toContainText(/can't be deleted — untick Active/);
+  await expect(page.getByTestId("item-form").getByRole("button", { name: /Delete/ })).toHaveCount(0);
+  // and the server refuses too
+  expect((await request.delete(`/api/items/${laddu.id}`)).status()).toBe(409);
 });
 
 test("units: add a unit; decimals switch cannot be turned off once decimals are recorded", async ({ page, request }) => {
   const code = `bx${Date.now() % 10000}`;
-  await page.goto("/items");
-  await page.getByRole("tab", { name: "Units" }).click();
+  await page.goto("/masters/units");
   const add = page.getByTestId("unit-new");
   await add.getByLabel("Code").fill(code);
   await add.getByLabel("Name (English)").fill("Boxes");

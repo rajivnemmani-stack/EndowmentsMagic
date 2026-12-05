@@ -1,6 +1,6 @@
 import { connection } from "next/server";
-import { authRequired, currentActor, meDTO } from "@/lib/auth";
-import { errorResponse } from "@/lib/repo";
+import { authRequired, currentActor, meDTO } from "@/modules/identity";
+import { errorResponse } from "@/modules/platform";
 
 /** GET /api/auth/me → the signed-in user (or the POC admin), 401 if sign-in is required. */
 export async function GET() {

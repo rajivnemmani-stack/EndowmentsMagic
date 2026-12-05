@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, daysBetween, periodKeyFor, periodRange, recentPeriods, todayIST } from "@/lib/dates";
+import { addDays, daysBetween, periodKeyFor, periodRange, recentPeriods, todayIST } from "@/modules/platform/dates";
 
 describe("business dates", () => {
   it("today is in India time", () => {

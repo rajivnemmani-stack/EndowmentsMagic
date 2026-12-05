@@ -1,0 +1,1 @@
+ALTER TABLE "sales_days" ADD COLUMN "source_image_path" text;

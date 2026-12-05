@@ -1,10 +1,17 @@
 import { connection } from "next/server";
-import { NO_PARAMS, guarded } from "@/lib/api";
-import { itemsForAdmin } from "@/lib/masters";
+import { ApiError, NO_PARAMS } from "@/modules/platform";
+import { guarded } from "@/modules/identity";
+import { itemsForAdmin } from "@/modules/catalog";
 
-const load = guarded("masters.view", () => itemsForAdmin());
+/** Any module that shows item names may read master data; changing it needs masters.edit. */
+const READERS = ["masters.view", "bom.view", "inventory.view", "projections.view", "reports.view", "sales.view", "purchases.view"] as const;
 
-/** GET /api/masters — everything the master-data screens need in one call. */
+const load = guarded(null, async (_req, me) => {
+  if (!READERS.some((p) => me.permissions.has(p))) throw new ApiError(403, "forbidden", "Your role does not allow this");
+  return itemsForAdmin(me);
+});
+
+/** GET /api/masters — items (all types), units, categories, storage locations. */
 export async function GET(req: Request) {
   await connection(); // outside the try/catch: Next uses it to stop prerendering
   return load(req, NO_PARAMS);

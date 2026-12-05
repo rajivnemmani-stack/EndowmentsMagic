@@ -1,13 +1,13 @@
 import { Suspense } from "react";
-import { ProjectionScreen } from "@/components/ProjectionScreen";
+import { ProjectionScreen } from "@/modules/planning/client";
+import { AppFrame } from "@/modules/shell/client";
 
 export default function ProjectionsPage() {
   return (
-    <>
-      {/* useSearchParams (month in the URL) needs a Suspense boundary */}
-      <Suspense fallback={<div className="h-dvh bg-neutral-50" />}>
+    <AppFrame>
+      <Suspense fallback={<div className="flex-1 animate-pulse bg-neutral-50" />}>
         <ProjectionScreen />
       </Suspense>
-    </>
+    </AppFrame>
   );
 }

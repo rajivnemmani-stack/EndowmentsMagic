@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { computeTotals, nextPeriod } from "@/lib/totals";
-import { item } from "./fixtures";
-import type { ItemDTO, LineDTO } from "@/lib/types";
+import { computeTotals, nextPeriod } from "@/modules/planning/totals";
+import { item } from "@/tests/unit/fixtures";
+import type { ItemDTO } from "@/modules/catalog/types";
+import type { LineDTO } from "@/modules/planning/types";
 
 const items: ItemDTO[] = [
   item(1, "Laddu", "లడ్డు", "pcs"),

@@ -1,0 +1,124 @@
+"use client";
+import { ENTITY_KEY } from "@/modules/platform/client";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { Suspense, createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Permission } from "../permissions";
+import type { MeDTO } from "../types";
+
+/**
+ * Who is signed in, and what their role allows — for showing/hiding UI only.
+ * The server checks every request itself (lib/auth.ts), so this is never the security boundary.
+ */
+interface Session {
+  me: MeDTO | null;
+  loading: boolean;
+  can: (p: Permission) => boolean;
+  refresh: () => Promise<void>;
+  logout: () => Promise<void>;
+  switchTo: (username: string) => Promise<void>;
+  /** change the entity (temple / unit) being worked in */
+  switchEntity: (orgId: number) => Promise<void>;
+}
+
+const Ctx = createContext<Session | null>(null);
+const PUBLIC_PATHS = ["/login"];
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const [me, setMe] = useState<MeDTO | null>(null);
+  const [loading, setLoading] = useState(true);
+  const router = useRouter();
+
+  const refresh = useCallback(async () => {
+    const res = await fetch("/api/auth/me", { cache: "no-store" });
+    const next: MeDTO | null = res.ok ? (await res.json()).me : null;
+    // remember the entity on this device: drafts and queued actions are kept per entity
+    if (next) localStorage.setItem(ENTITY_KEY, String(next.entity.id));
+    setMe(next);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
+    void refresh();
+  }, [refresh]);
+
+  const logout = useCallback(async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    await refresh();
+    router.replace("/login");
+  }, [refresh, router]);
+
+  const switchTo = useCallback(
+    async (username: string) => {
+      const res = await fetch("/api/auth/switch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username }),
+      });
+      if (!res.ok) throw new Error((await res.json()).message);
+      // full reload: every screen re-reads data with the new user's permissions
+      window.location.reload();
+    },
+    [],
+  );
+
+  const switchEntity = useCallback(async (orgId: number) => {
+    const res = await fetch("/api/auth/entity", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ orgId }),
+    });
+    if (!res.ok) throw new Error((await res.json()).message);
+    localStorage.setItem(ENTITY_KEY, String(orgId));
+    // full reload: every screen re-reads the new entity's data
+    window.location.reload();
+  }, []);
+
+  const can = useCallback((p: Permission) => !!me?.permissions.includes(p), [me]);
+  const value = useMemo(() => ({ me, loading, can, refresh, logout, switchTo, switchEntity }), [me, loading, can, refresh, logout, switchTo, switchEntity]);
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      <Suspense fallback={null}>
+        <RouteGuard me={me} loading={loading} />
+      </Suspense>
+    </Ctx.Provider>
+  );
+}
+
+/** Route guard (UX only): signed-out → /login; temporary password → /account. Own Suspense boundary: reads the URL. */
+function RouteGuard({ me, loading }: { me: MeDTO | null; loading: boolean }) {
+  const router = useRouter();
+  const path = usePathname() ?? "/";
+  useEffect(() => {
+    if (loading) return;
+    const isPublic = PUBLIC_PATHS.some((p) => path.startsWith(p));
+    if (!me && !isPublic) router.replace(`/login?next=${encodeURIComponent(path)}`);
+    else if (me?.mustChangePassword && path !== "/account") router.replace("/account");
+  }, [loading, me, path, router]);
+  return null;
+}
+
+export function useSession(): Session {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("useSession outside SessionProvider");
+  return v;
+}
+
+/** Wrap a screen: waits for the session, then shows a friendly message if the role lacks `permission`. */
+export function RequirePermission({ permission, children }: { permission: Permission; children: ReactNode }) {
+  const { me, loading, can } = useSession();
+  if (loading || !me) return <div className="flex-1 bg-neutral-50" />;
+  if (!can(permission))
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-neutral-50 text-center" data-testid="no-access">
+        <p className="text-lg font-semibold">You don&apos;t have access to this screen</p>
+        <p className="text-sm text-neutral-600">
+          Signed in as <b>{me.displayName}</b> ({me.role.name}). Ask an administrator if you need it.
+        </p>
+        <Link href="/" className="text-sm text-brand hover:underline">Go to home</Link>
+      </div>
+    );
+  return <>{children}</>;
+}

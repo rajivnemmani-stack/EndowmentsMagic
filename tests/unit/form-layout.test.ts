@@ -2,12 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   MARKERS, MARKER_SIZE, PAGE_H, PAGE_W, QR, ROWS_PER_PAGE, FOOTER_Y,
   decodeFormQr, encodeFormQr, paginate, qtyBox, rowY,
-} from "@/lib/form-layout";
+} from "@/modules/capture/form-layout";
 
 describe("QR payload", () => {
   it("round-trips", () => {
-    const p = { sheetId: 42, period: "2027-01", page: 1, pages: 2, itemIds: [3, 1, 7] };
+    const p = { kind: "projection" as const, sheetId: 42, period: "2027-01", page: 1, pages: 2, itemIds: [3, 1, 7] };
     expect(decodeFormQr(encodeFormQr(p))).toEqual(p);
+  });
+  it("round-trips daily-sales forms, dated and undated", () => {
+    const d = { kind: "sales" as const, sheetId: 5, period: "2026-11-30", page: 1, pages: 1, itemIds: [9, 4] };
+    expect(decodeFormQr(encodeFormQr(d))).toEqual(d);
+    const u = { ...d, period: "" };
+    expect(encodeFormQr(u)).toContain("|-|");
+    expect(decodeFormQr(encodeFormQr(u))).toEqual(u);
+    expect(decodeFormQr("TS2|5|2026-11|1/1|9")).toBeNull(); // a month is not a sale date
+    expect(decodeFormQr("TP2|5|2026-11-30|1/1|9")).toBeNull(); // a day is not a projection month
   });
   it("rejects foreign or tampered codes", () => {
     expect(decodeFormQr("https://example.com")).toBeNull();

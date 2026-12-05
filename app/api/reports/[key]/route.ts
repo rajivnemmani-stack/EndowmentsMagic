@@ -1,8 +1,8 @@
 import { connection } from "next/server";
-import { guarded } from "@/lib/api";
-import { periodRange, type PeriodKind } from "@/lib/dates";
-import { ApiError } from "@/lib/repo";
-import { runReport } from "@/lib/reports";
+import { guarded } from "@/modules/identity";
+import { periodRange, type PeriodKind } from "@/modules/platform/client";
+import { ApiError } from "@/modules/platform";
+import { runReport } from "@/modules/insights";
 
 /** GET /api/reports/:key?kind=month|quarter|year&period=2027-01|FY2026-Q4|FY2026 */
 const load = guarded("reports.view", async (req, me, ctx: RouteContext<"/api/reports/[key]">) => {

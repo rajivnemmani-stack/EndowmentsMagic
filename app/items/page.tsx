@@ -1,5 +1,6 @@
-import { ItemsScreen } from "@/components/masters/ItemsScreen";
+import { redirect } from "next/navigation";
 
+/** Old address of the item master. */
 export default function ItemsPage() {
-  return <ItemsScreen />;
+  redirect("/masters/finished-goods");
 }

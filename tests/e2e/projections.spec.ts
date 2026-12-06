@@ -4,6 +4,7 @@ import { freshPeriod, handwriting, photographFilledForm } from "@/tests/e2e/help
 async function addRow(page: Page, search: string, qty: string) {
   const combo = page.getByRole("combobox");
   await combo.fill(search);
+  await expect(page.getByRole("option").first()).toBeVisible(); // matches shown (slow on a cold dev server)
   await combo.press("Enter"); // picks first match, jumps to qty
   await page.locator("input[data-qty]").fill(qty);
   await page.locator("input[data-qty]").press("Enter");

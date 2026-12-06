@@ -1,7 +1,7 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { DashboardDTO, EntityMetrics, Grain } from "../dashboard";
-import { addDays, downloadFile, toCsv, todayIST } from "@/modules/platform/client";
+import { addDays, downloadFile, toCsv, todayIST, useJson } from "@/modules/platform/client";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 import { BarList, INK, LineChart, SERIES, SplitBars, inr } from "./charts";
 
@@ -38,20 +38,7 @@ function Dashboard() {
   const [grain, setGrain] = useState<Grain>("month");
   const [date, setDate] = useState(today);
   const [entity, setEntity] = useState<number | 0>(0);
-  const [d, setD] = useState<DashboardDTO | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    const r = await fetch(`/api/dashboard?grain=${grain}&date=${date}${entity ? `&entity=${entity}` : ""}`);
-    const b = await r.json();
-    if (!r.ok) return setErr(b.message ?? "Could not load");
-    setErr(null);
-    setD(b);
-  }, [grain, date, entity]);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change
-    void load();
-  }, [load]);
+  const { data: d, error: err } = useJson<DashboardDTO>(`/api/dashboard?grain=${grain}&date=${date}${entity ? `&entity=${entity}` : ""}`);
 
   /** colour follows the entity (fixed order of all entities the person has), never its rank */
   const colorOf = useMemo(() => {

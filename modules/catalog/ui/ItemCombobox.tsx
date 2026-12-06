@@ -1,5 +1,5 @@
 "use client";
-import { forwardRef, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { itemNames, useI18n } from "@/modules/platform/client";
 import { searchItems } from "../match";
 import type { ItemDTO } from "../types";
@@ -28,6 +28,9 @@ export const ItemCombobox = forwardRef<ItemComboboxHandle, Props>(function ItemC
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
+  /** closing on blur waits a moment so a click on an option still lands */
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(blurTimer.current), []);
 
   useImperativeHandle(ref, () => ({
     focus: () => inputRef.current?.focus(),
@@ -71,7 +74,10 @@ export const ItemCombobox = forwardRef<ItemComboboxHandle, Props>(function ItemC
           e.target.select();
           if (!selected) setOpen(true);
         }}
-        onBlur={() => setTimeout(() => setOpen(false), 120)}
+        onBlur={() => {
+          clearTimeout(blurTimer.current);
+          blurTimer.current = setTimeout(() => setOpen(false), 120);
+        }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
             e.preventDefault();

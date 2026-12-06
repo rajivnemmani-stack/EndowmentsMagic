@@ -11,7 +11,7 @@ import { OrdersTab } from "./OrdersTab";
 import { ReceiptsTab } from "./ReceiptsTab";
 import { VendorsTab } from "@/modules/parties/client";
 
-export type Tab = "plan" | "orders" | "receipts" | "vendors";
+type Tab = "plan" | "orders" | "receipts" | "vendors";
 const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: "plan", label: "1 · What to buy", hint: "Worked out from the month's projection and recipes" },
   { key: "orders", label: "2 · Purchase orders", hint: "Send orders to vendors on WhatsApp" },

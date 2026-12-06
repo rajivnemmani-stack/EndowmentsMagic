@@ -1,10 +1,10 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { addDays, errorText, itemNames, QueuedOffline, send, todayIST, useDraft, useI18n, whatsappText } from "@/modules/platform/client";
+import { addDays, errorText, formatDay, itemNames, QueuedOffline, send, todayIST, useDraft, useI18n, useJson, whatsappText } from "@/modules/platform/client";
 import { useSession } from "@/modules/identity/client";
 import type { GrnDTO, PoDTO } from "../types";
 import type { ItemDTO } from "@/modules/catalog/client";
-import { ReceiptDoc, fmtDate, receiptText, rupees } from "./docs";
+import { ReceiptDoc, receiptText, rupees } from "./docs";
 import type { Ctx } from "./PurchasesScreen";
 
 type Mode = null | "po" | "vendor" | "donor";
@@ -13,18 +13,11 @@ type Mode = null | "po" | "vendor" | "donor";
 export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: number | null; receivePo: number | null }) {
   const { data, go } = ctx;
   const { can } = useSession();
-  const [list, setList] = useState<GrnDTO[] | null>(null);
+  const { data: got, reload: load } = useJson<{ receipts: GrnDTO[] }>(`/api/purchases/receipts?from=${addDays(todayIST(), -120)}`);
+  const list = got?.receipts ?? null;
   const [mode, setMode] = useState<Mode>(receivePo ? "po" : null);
   const [creating, setCreating] = useState(!!receivePo);
 
-  const load = useCallback(async () => {
-    const r = await fetch(`/api/purchases/receipts?from=${addDays(todayIST(), -120)}`);
-    if (r.ok) setList((await r.json()).receipts);
-  }, []);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void load();
-  }, [load]);
 
   const open = list?.find((g) => g.id === openId) ?? null;
   const from = (g: GrnDTO) => (g.source === "donor" ? g.donor?.name : data.suppliers.find((s) => s.id === g.supplierId)?.name);
@@ -58,7 +51,7 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
                     <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${g.source === "donor" ? "bg-purple-50 text-purple-800" : "bg-sky-50 text-sky-800"}`}>{g.source === "donor" ? "Donation" : g.poNo ? "Against order" : "Vendor"}</span>
                   </div>
                   <div className="mt-0.5 flex justify-between text-xs text-neutral-500">
-                    <span className="font-mono">{g.grnNo} · {fmtDate(g.receivedOn)}</span>
+                    <span className="font-mono">{g.grnNo} · {formatDay(g.receivedOn)}</span>
                     <span>{g.lines.length} items{total ? ` · ${rupees(total)}` : ""}</span>
                   </div>
                 </button>
@@ -140,15 +133,26 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
   }, [setF]);
 
   useEffect(() => {
+    // nothing is set after the form closes or the mode changes
+    let live = true;
     if (mode === "po")
       void fetch("/api/purchases/orders?open=1").then(async (r) => {
         if (!r.ok) return;
         const list = (await r.json()).orders as PoDTO[];
+        if (!live) return;
         setOrders(list);
         const want = receivePo ? list.find((o) => o.id === receivePo) : undefined;
         if (want) fillFromPo(want);
       });
-    if (mode === "donor") void fetch("/api/purchases/donors").then(async (r) => r.ok && setDonors((await r.json()).donors));
+    if (mode === "donor")
+      void fetch("/api/purchases/donors").then(async (r) => {
+        if (!r.ok) return;
+        const { donors } = await r.json();
+        if (live) setDonors(donors);
+      });
+    return () => {
+      live = false;
+    };
   }, [mode, receivePo, fillFromPo]);
 
   const pickable = data.items.filter((i) => i.active && (mode === "donor" ? true : i.itemType !== "finished_good") && !f.lines.some((l) => l.itemId === i.id));
@@ -218,7 +222,7 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
           <label className="block text-sm sm:col-span-2"><span className="mb-1 block font-medium">Purchase order *</span>
             <select value={f.poId || ""} onChange={(e) => { const o = orders.find((x) => x.id === Number(e.target.value)); if (o) fillFromPo(o); }} className={field} data-testid="mr-po">
               <option value="">Choose…</option>
-              {orders.map((o) => <option key={o.id} value={o.id}>{o.poNo} — {data.suppliers.find((s) => s.id === o.supplierId)?.name} ({fmtDate(o.orderDate)})</option>)}
+              {orders.map((o) => <option key={o.id} value={o.id}>{o.poNo} — {data.suppliers.find((s) => s.id === o.supplierId)?.name} ({formatDay(o.orderDate)})</option>)}
             </select>
             {orders.length === 0 && <span className="mt-1 block text-xs text-neutral-500">No open orders. Use “Bought — no order” instead.</span>}
           </label>
@@ -317,7 +321,7 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
 }
 
 function autoExpiry(it: ItemDTO, from: string) {
-  return it.shelfLifeDays == null ? "doesn't expire" : `auto: ${fmtDate(addDays(from, it.shelfLifeDays))}`;
+  return it.shelfLifeDays == null ? "doesn't expire" : `auto: ${formatDay(addDays(from, it.shelfLifeDays))}`;
 }
 
 function ReceiptDetail({ ctx, grn }: { ctx: Ctx; grn: GrnDTO }) {

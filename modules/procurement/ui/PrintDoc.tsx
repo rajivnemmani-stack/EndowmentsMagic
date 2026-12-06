@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { useMasters } from "@/modules/catalog/client";
+import { useJson } from "@/modules/platform/client";
 import { RequirePermission } from "@/modules/identity/client";
 import type { GrnDTO, PoDTO } from "../types";
 import { PoDoc, ReceiptDoc } from "./docs";
@@ -16,18 +17,10 @@ export function PrintDoc({ kind, id }: { kind: "order" | "receipt"; id: number }
 
 function Doc({ kind, id }: { kind: "order" | "receipt"; id: number }) {
   const { data } = useMasters();
-  const [po, setPo] = useState<PoDTO | null>(null);
-  const [grn, setGrn] = useState<GrnDTO | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const { data: doc, error: err } = useJson<{ order?: PoDTO; receipt?: GrnDTO }>(kind === "order" ? `/api/purchases/orders/${id}` : `/api/purchases/receipts/${id}`);
+  const po = (kind === "order" && doc?.order) || null;
+  const grn = (kind === "receipt" && doc?.receipt) || null;
   const items = useMemo(() => new Map((data?.items ?? []).map((i) => [i.id, i])), [data]);
-  useEffect(() => {
-    void fetch(kind === "order" ? `/api/purchases/orders/${id}` : `/api/purchases/receipts/${id}`).then(async (r) => {
-      const b = await r.json();
-      if (!r.ok) return setErr(b.message);
-      if (kind === "order") setPo(b.order);
-      else setGrn(b.receipt);
-    });
-  }, [kind, id]);
   const ready = !!data && !!(po || grn);
   useEffect(() => {
     if (!ready) return;

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 import { useApprovalSummary } from "@/modules/approvals/client";
 import { useSession } from "@/modules/identity/client";
-import { useI18n } from "@/modules/platform/client";
+import { formatDateTime, useI18n } from "@/modules/platform/client";
 import { useDismiss } from "./useDismiss";
 
 /**
@@ -53,7 +53,7 @@ export function ApprovalBell() {
               className="block border-b border-neutral-50 px-3 py-2 hover:bg-orange-50">
               <span className="block truncate">{l.title}</span>
               <span className="block text-xs text-neutral-500">
-                #{l.id} · {l.requestedByName} · {new Date(l.requestedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+                #{l.id} · {l.requestedByName} · {formatDateTime(l.requestedAt)}
                 {me.entities.length > 1 && <> · {l.entityName}</>}
                 {!decider && <> · {t(`st_${l.status}`)}</>}
               </span>

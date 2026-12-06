@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { formatNumber, isDay, itemNames, scoped, todayIST, useI18n, useObjectUrl } from "@/modules/platform/client";
+import { formatDay, formatNumber, isDay, itemNames, scoped, todayIST, useI18n, useObjectUrl } from "@/modules/platform/client";
 import { loadPhoto, photoToDataUrl, photoToJpeg, readPrintedForm, type LoadedPhoto } from "@/modules/capture/client";
 import type { ItemDTO } from "@/modules/catalog/client";
 
@@ -246,7 +246,7 @@ export function ReadSalesSheet({ date, entityId, products, onClose, onApply }: {
           <button type="button" onClick={onClose} className="ml-auto rounded border border-neutral-300 px-4 py-2">Cancel</button>
           <button type="button" disabled={st.kind !== "read" || saving || st.rows.length === 0} onClick={() => void apply()} data-testid="sales-ocr-apply"
             className="rounded bg-brand px-4 py-2 font-semibold text-white disabled:opacity-40">
-            Put into sales of {isDay(saleDate) ? new Date(`${saleDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "…"}
+            Put into sales of {isDay(saleDate) ? formatDay(saleDate) : "…"}
           </button>
         </div>
       </div>

@@ -1,26 +1,19 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
-import { errorText, formatNumber, itemNames, QueuedOffline, send, sentForApproval, todayIST, useDraft, useI18n, whatsappText } from "@/modules/platform/client";
+import { useState } from "react";
+import { errorText, formatDay, formatNumber, itemNames, QueuedOffline, send, sentForApproval, todayIST, useDraft, useI18n, useJson, whatsappText } from "@/modules/platform/client";
 import { useSession } from "@/modules/identity/client";
 import type { PoDTO } from "../types";
-import { PO_STATUS, PoDoc, fmtDate, poText, rupees } from "./docs";
+import { PO_STATUS, PoDoc, poText, rupees } from "./docs";
 import type { Ctx } from "./PurchasesScreen";
 
 export function OrdersTab({ ctx, openId }: { ctx: Ctx; openId: number | null }) {
   const { data, go } = ctx;
   const { can } = useSession();
-  const [orders, setOrders] = useState<PoDTO[] | null>(null);
   const [onlyOpen, setOnlyOpen] = useState(true);
+  const { data: got, reload: load } = useJson<{ orders: PoDTO[] }>(`/api/purchases/orders${onlyOpen ? "?open=1" : ""}`);
+  const orders = got?.orders ?? null;
   const [creating, setCreating] = useState(false);
 
-  const load = useCallback(async () => {
-    const r = await fetch(`/api/purchases/orders${onlyOpen ? "?open=1" : ""}`);
-    if (r.ok) setOrders((await r.json()).orders);
-  }, [onlyOpen]);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change
-    void load();
-  }, [load]);
 
   const vendor = (id: number) => data.suppliers.find((s) => s.id === id);
   const open = orders?.find((o) => o.id === openId) ?? null;
@@ -48,7 +41,7 @@ export function OrdersTab({ ctx, openId }: { ctx: Ctx; openId: number | null }) 
                     <span className={`rounded-full px-2 py-0.5 text-xs ${PO_STATUS[o.status].cls}`}>{PO_STATUS[o.status].label}</span>
                   </div>
                   <div className="mt-0.5 flex justify-between text-xs text-neutral-500">
-                    <span className="font-mono">{o.poNo} · {fmtDate(o.orderDate)}</span>
+                    <span className="font-mono">{o.poNo} · {formatDay(o.orderDate)}</span>
                     <span>{o.lines.length} items{total ? ` · ${rupees(total)}` : ""}{o.status === "partly_received" ? ` · ${got}/${o.lines.length} received` : ""}</span>
                   </div>
                 </button>

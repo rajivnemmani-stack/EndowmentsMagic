@@ -3,13 +3,13 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ItemDTO, useMasters } from "@/modules/catalog/client";
-
-/** a product with the selling price in force on the day (price master) */
-type PricedItem = ItemDTO & { salePrice: number | null };
-import { addDays, emailText, errorText, formatNumber, isDay, itemNames, QueuedOffline, scoped, send, sentForApproval, todayIST, useI18n, whatsappText } from "@/modules/platform/client";
+import { addDays, emailText, errorText, formatDay, formatDayShort, formatNumber, isDay, itemNames, QueuedOffline, scoped, send, sentForApproval, todayIST, useI18n, useJson, whatsappText } from "@/modules/platform/client";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 import type { SalesDayDTO, SalesDaySummaryDTO, SalesShortageDTO } from "../types";
 import { ReadSalesSheet, importKey, type SalesImport } from "./ReadSalesSheet";
+
+/** a product with the selling price in force on the day (price master) */
+type PricedItem = ItemDTO & { salePrice: number | null };
 
 /**
  * Daily sales: a tally sheet for one day. Every product is listed; type how many went out.
@@ -31,6 +31,9 @@ const rupees = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionD
 const nice = (d: string, opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long", year: "numeric" }) =>
   new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", opts);
 
+const NO_DAYS: SalesDaySummaryDTO[] = [];
+const NO_PRICES: Record<number, number> = {};
+
 function Sales() {
   const { data } = useMasters();
   const router = useRouter();
@@ -40,28 +43,16 @@ function Sales() {
   const date = qd && isDay(qd) && qd <= today ? qd : today;
   const go = (d: string) => router.replace(d === today ? "/sales" : `/sales?date=${d}`);
 
-  const [day, setDay] = useState<SalesDayDTO | null>(null);
-  const [days, setDays] = useState<SalesDaySummaryDTO[]>([]);
+  const { data: got, reload: load } = useJson<{ day: SalesDayDTO; days: SalesDaySummaryDTO[]; prices?: Record<number, number> }>(`/api/sales?date=${date}`);
+  // the sheet waits for its own day; the date strip and prices stay while the next day loads
+  const day = got?.day.saleDate === date ? got.day : null;
+  const days = got?.days ?? NO_DAYS;
   const { me } = useSession();
   const [reading, setReading] = useState(false);
   /** bumped to re-mount the sheet after a paper sheet was read into the open day */
   const [tick, setTick] = useState(0);
   /** price master: prices in force on this sale date */
-  const [prices, setPrices] = useState<Record<number, number>>({});
-
-  const load = useCallback(async () => {
-    const r = await fetch(`/api/sales?date=${date}`);
-    if (!r.ok) return;
-    const b = await r.json();
-    setDay(b.day);
-    setDays(b.days);
-    setPrices(b.prices ?? {});
-  }, [date]);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset while the new day loads
-    setDay(null);
-    void load();
-  }, [load]);
+  const prices = got?.prices ?? NO_PRICES;
 
   const products = useMemo(
     () =>
@@ -123,7 +114,7 @@ function DateBar({ date, today, days, go }: { date: string; today: string; days:
             <button key={d} type="button" onClick={() => go(d)} title={s ? `${rupees(s.amount)} · ${s.status === "closed" ? "closed" : "not closed yet"}` : "nothing entered"}
               className={`flex w-16 shrink-0 flex-col items-center rounded-md border px-1 py-1 text-xs ${d === date ? "border-brand bg-orange-50" : "border-neutral-200 hover:bg-neutral-50"}`}>
               <span className="text-neutral-500">{nice(d, { weekday: "short" })}</span>
-              <span className="font-semibold">{nice(d, { day: "numeric", month: "short" })}</span>
+              <span className="font-semibold">{formatDayShort(d)}</span>
               <span className={s?.status === "closed" ? "text-emerald-700" : s ? "text-amber-700" : "text-neutral-300"}>{s?.status === "closed" ? "✓ closed" : s ? "● open" : "—"}</span>
             </button>
           );
@@ -287,7 +278,7 @@ function Sheet({ day, products, orgName, onChanged, onRead }: { day: SalesDayDTO
   const summary = () =>
     [
       `*${orgName}*`,
-      `Sales — ${nice(day.saleDate, { day: "numeric", month: "short", year: "numeric" })}${closed ? "" : " (not closed yet)"}`,
+      `Sales — ${formatDay(day.saleDate)}${closed ? "" : " (not closed yet)"}`,
       "",
       ...lines.map((l) => `• ${itemNames(l.it, "en").primary}: ${formatNumber(l.qty, 3)} ${l.it.unit}${l.rate ? ` × ₹${l.rate} = ${rupees(l.qty * l.rate)}` : ""}`),
       "",

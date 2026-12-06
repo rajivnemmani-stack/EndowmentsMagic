@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useSession } from "@/modules/identity/client";
-import { AuditLine, errorText, send, sentForApproval } from "@/modules/platform/client";
+import { AuditLine, errorText, inputClass, Labeled, send, sentForApproval } from "@/modules/platform/client";
 import type { ClientDTO } from "../types";
 
 /** Client master: who owes us. Never deleted (dues refer to them) — deactivate instead. */
@@ -78,7 +78,7 @@ function ClientForm({ client, readOnly, onClose, onSaved }: { client?: ClientDTO
       else setErr(errorText(e2));
     }
   }
-  const field = "w-full rounded border border-neutral-300 px-2 py-1.5 text-sm disabled:bg-neutral-50";
+  const field = `${inputClass} disabled:bg-neutral-50`;
   return (
     <aside className="w-[24rem] shrink-0 overflow-auto border-l border-neutral-200 bg-white">
       <form onSubmit={save} className="space-y-3 p-4" data-testid="client-form" onKeyDown={(e) => e.key === "Escape" && onClose()}>
@@ -87,19 +87,19 @@ function ClientForm({ client, readOnly, onClose, onSaved }: { client?: ClientDTO
           <button type="button" onClick={onClose} aria-label="Close" className="text-neutral-400">×</button>
         </div>
         <fieldset disabled={readOnly} className="space-y-3">
-          <L label="Client / organisation name *"><input autoFocus required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={field} name="name" /></L>
+          <Labeled label="Client / organisation name *"><input autoFocus required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={field} name="name" /></Labeled>
           <div className="grid grid-cols-2 gap-2">
-            <L label="Contact person"><input value={f.contactPerson} onChange={(e) => setF({ ...f, contactPerson: e.target.value })} className={field} /></L>
-            <L label="Mobile / WhatsApp"><input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} inputMode="tel" className={field} name="phone" placeholder="98xxxxxxxx" /></L>
+            <Labeled label="Contact person"><input value={f.contactPerson} onChange={(e) => setF({ ...f, contactPerson: e.target.value })} className={field} /></Labeled>
+            <Labeled label="Mobile / WhatsApp"><input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} inputMode="tel" className={field} name="phone" placeholder="98xxxxxxxx" /></Labeled>
           </div>
-          <L label="Email"><input value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} type="email" className={field} /></L>
-          <L label="Address"><textarea value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} rows={2} className={field} /></L>
+          <Labeled label="Email"><input value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} type="email" className={field} /></Labeled>
+          <Labeled label="Address"><textarea value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} rows={2} className={field} /></Labeled>
           <div className="grid grid-cols-2 gap-2">
-            <L label="GSTIN (optional)"><input value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase() })} maxLength={15} className={`${field} font-mono`} /></L>
-            <L label="PAN (optional)"><input value={f.pan} onChange={(e) => setF({ ...f, pan: e.target.value.toUpperCase() })} maxLength={10} className={`${field} font-mono`} /></L>
+            <Labeled label="GSTIN (optional)"><input value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase() })} maxLength={15} className={`${field} font-mono`} /></Labeled>
+            <Labeled label="PAN (optional)"><input value={f.pan} onChange={(e) => setF({ ...f, pan: e.target.value.toUpperCase() })} maxLength={10} className={`${field} font-mono`} /></Labeled>
           </div>
-          <L label="Usual days to pay"><input value={f.creditDays} onChange={(e) => setF({ ...f, creditDays: e.target.value.replace(/\D/g, "") })} inputMode="numeric" className={field} name="creditDays" /></L>
-          <L label="Notes"><input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} className={field} /></L>
+          <Labeled label="Usual days to pay"><input value={f.creditDays} onChange={(e) => setF({ ...f, creditDays: e.target.value.replace(/\D/g, "") })} inputMode="numeric" className={field} name="creditDays" /></Labeled>
+          <Labeled label="Notes"><input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} className={field} /></Labeled>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active</label>
         </fieldset>
         {client && <AuditLine className="block text-xs text-neutral-500" updatedBy={client.updatedBy} updatedAt={client.updatedAt} />}
@@ -112,14 +112,5 @@ function ClientForm({ client, readOnly, onClose, onSaved }: { client?: ClientDTO
         )}
       </form>
     </aside>
-  );
-}
-
-function L({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-neutral-600">{label}</span>
-      {children}
-    </label>
   );
 }

@@ -1,9 +1,9 @@
 "use client";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useSession } from "@/modules/identity/client";
 import { ClientsTab, type ClientDTO } from "@/modules/parties/client";
-import { addDays, AuditLine, errorText, formatRupees, QueuedOffline, send, sentForApproval, todayIST, whatsappText } from "@/modules/platform/client";
+import { addDays, AuditLine, errorText, formatDay, formatRupees, inputClass, Labeled, QueuedOffline, send, sentForApproval, todayIST, useJson, whatsappText } from "@/modules/platform/client";
 import { AGE_BUCKETS, dueLife, dueLifeText, type AgeBucket } from "../due-life";
 import type { DueDirection, DueDTO, DueStatus } from "../types";
 import { PaymentsDashboard } from "./PaymentsDashboard";
@@ -36,7 +36,6 @@ const BUCKET_CLS: Record<AgeBucket, string> = {
   overdue_90_plus: "bg-red-900",
 };
 const isOpen = (d: DueDTO) => d.status === "open" || d.status === "part_paid";
-const fmt = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 /**
  * Payments: what we must pay vendors and what clients must pay us, by due date. Each open due
@@ -64,15 +63,8 @@ export function PaymentsScreen() {
 }
 
 function Clients() {
-  const [clients, setClients] = useState<ClientDTO[] | null>(null);
-  const reload = useCallback(async () => {
-    const r = await fetch("/api/clients", { cache: "no-store" });
-    if (r.ok) setClients((await r.json()).clients);
-  }, []);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void reload();
-  }, [reload]);
+  const { data, reload } = useJson<{ clients: ClientDTO[] }>("/api/clients");
+  const clients = data?.clients ?? null;
   if (!clients) return <div className="flex-1 animate-pulse bg-neutral-50" />;
   return <div className="min-h-0 flex-1"><ClientsTab clients={clients} reload={reload} /></div>;
 }
@@ -82,22 +74,11 @@ function Dues({ direction, initialQ, initialFilter }: { direction: DueDirection;
   const { can } = useSession();
   const edit = can("payments.edit");
   const today = todayIST();
-  const [data, setData] = useState<Bundle | null>(null);
-  const [err, setErr] = useState("");
+  const { data, error: err, reload } = useJson<Bundle>(`/api/payments?direction=${direction}`);
   const [filter, setFilter] = useState<Filter>((["open", "overdue", "settled", "cancelled", "all"] as const).find((f) => f === initialFilter) ?? "open");
   const [q, setQ] = useState(initialQ);
   const [open, setOpen] = useState<number | "new" | null>(null);
 
-  const reload = useCallback(async () => {
-    const r = await fetch(`/api/payments?direction=${direction}`, { cache: "no-store" });
-    const body = await r.json().catch(() => ({}));
-    if (r.ok) setData(body);
-    else setErr(body.message ?? "Could not load");
-  }, [direction]);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void reload();
-  }, [reload]);
 
   const rows = useMemo(() => {
     const list = data?.dues ?? [];
@@ -171,7 +152,7 @@ function Dues({ direction, initialQ, initialFilter }: { direction: DueDirection;
               const c = "border-b border-neutral-100 px-3 py-2";
               return (
                 <tr key={d.id} onClick={() => setOpen(d.id)} className={`cursor-pointer ${open === d.id ? "bg-orange-50" : "hover:bg-neutral-50"}`} data-testid={`due-row-${d.docNo}`}>
-                  <td className={`${c} whitespace-nowrap`}>{fmt(d.dueDate)}<div className="font-mono text-xs text-neutral-400">{d.docNo}</div></td>
+                  <td className={`${c} whitespace-nowrap`}>{formatDay(d.dueDate)}<div className="font-mono text-xs text-neutral-400">{d.docNo}</div></td>
                   <td className={`${c} font-medium`}>{d.partyName}</td>
                   <td className={c}>{d.description}{d.billNo && <div className="text-xs text-neutral-500">Bill {d.billNo}</div>}</td>
                   <td className={`${c} text-right tabular-nums`}>{formatRupees(d.amount)}</td>
@@ -217,8 +198,6 @@ function LifeBar({ life }: { life: ReturnType<typeof dueLife> }) {
   );
 }
 
-const field = "w-full rounded border border-neutral-300 px-2 py-1.5 text-sm";
-
 function NewDue({ direction, data, onClose, onSaved }: { direction: DueDirection; data: Bundle; onClose: () => void; onSaved: (id: number) => Promise<void> }) {
   const w = WORDS[direction];
   const today = todayIST();
@@ -255,25 +234,25 @@ function NewDue({ direction, data, onClose, onSaved }: { direction: DueDirection
           <h2 className="font-semibold">{direction === "pay" ? "New bill to pay" : "New amount to receive"}</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="text-neutral-400">×</button>
         </div>
-        <L label={`${w.party} *`}>
-          <select value={f.partyId} onChange={(e) => pickParty(Number(e.target.value))} className={field} name="party">
+        <Labeled label={`${w.party} *`}>
+          <select value={f.partyId} onChange={(e) => pickParty(Number(e.target.value))} className={inputClass} name="party">
             <option value={0}>Choose…</option>
             {parties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
           {direction === "receive" && parties.length === 0 && <span className="mt-1 block text-xs text-amber-700">Add the client first, under the Clients tab.</span>}
-        </L>
-        <L label="What is it for? *"><input required value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} className={field} name="description" placeholder={direction === "pay" ? "e.g. Electricity bill, November" : "e.g. 500 laddus for wedding order"} /></L>
-        <L label={direction === "pay" ? "Accounted as *" : "Income *"}>
-          <select value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })} className={field} name="account">
+        </Labeled>
+        <Labeled label="What is it for? *"><input required value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} className={inputClass} name="description" placeholder={direction === "pay" ? "e.g. Electricity bill, November" : "e.g. 500 laddus for wedding order"} /></Labeled>
+        <Labeled label={direction === "pay" ? "Accounted as *" : "Income *"}>
+          <select value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })} className={inputClass} name="account">
             {direction === "pay" && <option value="">Goods already received (material receipt is in the books)</option>}
             {data.forAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
-        </L>
+        </Labeled>
         <div className="grid grid-cols-2 gap-2">
-          <L label={direction === "pay" ? "Their bill no." : "Our invoice no."}><input value={f.billNo} onChange={(e) => setF({ ...f, billNo: e.target.value })} className={field} /></L>
-          <L label="Amount (₹) *"><input value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value.replace(/[^\d.]/g, "") })} inputMode="decimal" className={`${field} text-right`} name="amount" /></L>
-          <L label="Bill date"><input type="date" max={today} value={f.billDate} onChange={(e) => setF({ ...f, billDate: e.target.value })} className={field} name="billDate" /></L>
-          <L label="Due date"><input type="date" min={f.billDate} value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} className={field} name="dueDate" /></L>
+          <Labeled label={direction === "pay" ? "Their bill no." : "Our invoice no."}><input value={f.billNo} onChange={(e) => setF({ ...f, billNo: e.target.value })} className={inputClass} /></Labeled>
+          <Labeled label="Amount (₹) *"><input value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value.replace(/[^\d.]/g, "") })} inputMode="decimal" className={`${inputClass} text-right`} name="amount" /></Labeled>
+          <Labeled label="Bill date"><input type="date" max={today} value={f.billDate} onChange={(e) => setF({ ...f, billDate: e.target.value })} className={inputClass} name="billDate" /></Labeled>
+          <Labeled label="Due date"><input type="date" min={f.billDate} value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} className={inputClass} name="dueDate" /></Labeled>
         </div>
         <p className="text-xs text-neutral-500">
           Term: {dueLife(f.billDate, f.dueDate, today).termDays} days. {direction === "receive" ? "The amount is added to the client's account in the books." : f.accountId ? "The amount is added to the vendor's account in the books." : "Only tracked here — the material receipt already put it in the vendor's account."}
@@ -330,7 +309,7 @@ function DueDetail({ due: d, data, edit, onClose, reload }: { due: DueDTO; data:
   };
   const reminder = () =>
     whatsappText(
-      `Namaskaram ${d.partyName}, a gentle reminder: ${formatRupees(d.balance)} for "${d.description}"${d.billNo ? ` (invoice ${d.billNo})` : ""} ${life.daysLeft < 0 ? `was due on ${fmt(d.dueDate)}` : `is due on ${fmt(d.dueDate)}`}. Thank you.`,
+      `Namaskaram ${d.partyName}, a gentle reminder: ${formatRupees(d.balance)} for "${d.description}"${d.billNo ? ` (invoice ${d.billNo})` : ""} ${life.daysLeft < 0 ? `was due on ${formatDay(d.dueDate)}` : `is due on ${formatDay(d.dueDate)}`}. Thank you.`,
       party?.phone ?? undefined,
     );
 
@@ -346,8 +325,8 @@ function DueDetail({ due: d, data, edit, onClose, reload }: { due: DueDTO; data:
       <dl className="grid grid-cols-3 gap-y-1.5">
         <dt className="text-neutral-500">For</dt><dd className="col-span-2">{d.description}{d.billNo && ` (bill ${d.billNo})`}</dd>
         <dt className="text-neutral-500">Accounted as</dt><dd className="col-span-2">{d.accountName ?? "Goods receipt (already in the books)"}</dd>
-        <dt className="text-neutral-500">Bill date</dt><dd className="col-span-2">{fmt(d.billDate)}</dd>
-        <dt className="text-neutral-500">Due date</dt><dd className="col-span-2">{fmt(d.dueDate)} <span className="text-neutral-500">({life.termDays}-day term)</span></dd>
+        <dt className="text-neutral-500">Bill date</dt><dd className="col-span-2">{formatDay(d.billDate)}</dd>
+        <dt className="text-neutral-500">Due date</dt><dd className="col-span-2">{formatDay(d.dueDate)} <span className="text-neutral-500">({life.termDays}-day term)</span></dd>
         <dt className="text-neutral-500">Amount</dt><dd className="col-span-2 tabular-nums">{formatRupees(d.amount)}</dd>
         <dt className="text-neutral-500">{w.done}</dt><dd className="col-span-2 tabular-nums">{formatRupees(d.paid)}</dd>
         <dt className="text-neutral-500">Balance</dt><dd className="col-span-2 font-semibold tabular-nums" data-testid="due-balance">{formatRupees(d.balance)}</dd>
@@ -360,7 +339,7 @@ function DueDetail({ due: d, data, edit, onClose, reload }: { due: DueDTO; data:
           <ul className="divide-y divide-neutral-100 rounded border border-neutral-200">
             {d.payments.map((p) => (
               <li key={p.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
-                <span>{fmt(p.paidOn)} · {p.cashAccount}{p.instrumentRef && ` · ${p.instrumentRef}`}<span className="block font-mono text-xs text-neutral-400">{p.voucherNo} · {p.createdBy}</span></span>
+                <span>{formatDay(p.paidOn)} · {p.cashAccount}{p.instrumentRef && ` · ${p.instrumentRef}`}<span className="block font-mono text-xs text-neutral-400">{p.voucherNo} · {p.createdBy}</span></span>
                 <b className="tabular-nums">{formatRupees(p.amount)}</b>
               </li>
             ))}
@@ -372,14 +351,14 @@ function DueDetail({ due: d, data, edit, onClose, reload }: { due: DueDTO; data:
         <form onSubmit={settle} className="space-y-2 rounded-lg bg-neutral-50 p-3" data-testid="settle-form">
           <h3 className="font-semibold">{d.direction === "pay" ? "Record a payment" : "Record money received"}</h3>
           <div className="grid grid-cols-2 gap-2">
-            <L label="Amount (₹)"><input value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value.replace(/[^\d.]/g, "") })} inputMode="decimal" className={`${field} text-right`} name="settleAmount" /></L>
-            <L label="Date"><input type="date" max={today} min={d.billDate} value={pay.paidOn} onChange={(e) => setPay({ ...pay, paidOn: e.target.value })} className={field} /></L>
-            <L label={d.direction === "pay" ? "Paid from" : "Received into"}>
-              <select value={pay.cashAccountId} onChange={(e) => setPay({ ...pay, cashAccountId: e.target.value })} className={field}>
+            <Labeled label="Amount (₹)"><input value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value.replace(/[^\d.]/g, "") })} inputMode="decimal" className={`${inputClass} text-right`} name="settleAmount" /></Labeled>
+            <Labeled label="Date"><input type="date" max={today} min={d.billDate} value={pay.paidOn} onChange={(e) => setPay({ ...pay, paidOn: e.target.value })} className={inputClass} /></Labeled>
+            <Labeled label={d.direction === "pay" ? "Paid from" : "Received into"}>
+              <select value={pay.cashAccountId} onChange={(e) => setPay({ ...pay, cashAccountId: e.target.value })} className={inputClass}>
                 {data.cashAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
-            </L>
-            <L label="Cheque / UPI ref."><input value={pay.instrumentRef} onChange={(e) => setPay({ ...pay, instrumentRef: e.target.value })} className={field} /></L>
+            </Labeled>
+            <Labeled label="Cheque / UPI ref."><input value={pay.instrumentRef} onChange={(e) => setPay({ ...pay, instrumentRef: e.target.value })} className={inputClass} /></Labeled>
           </div>
           <button type="submit" disabled={busy} className="rounded bg-emerald-700 px-4 py-1.5 font-semibold text-white disabled:opacity-50" data-testid="settle-save">
             {w.verb} {Number(pay.amount) > 0 ? formatRupees(Number(pay.amount)) : ""}
@@ -397,14 +376,5 @@ function DueDetail({ due: d, data, edit, onClose, reload }: { due: DueDTO; data:
       </div>
       <AuditLine className="block text-xs text-neutral-500" createdBy={d.createdBy} createdAt={d.createdAt} updatedBy={d.updatedBy} updatedAt={d.updatedAt} />
     </aside>
-  );
-}
-
-function L({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block">
-      <span className="mb-1 block text-neutral-600">{label}</span>
-      {children}
-    </label>
   );
 }

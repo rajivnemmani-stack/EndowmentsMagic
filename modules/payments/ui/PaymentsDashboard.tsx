@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { formatRupees, todayIST, toCsv, downloadFile, whatsappText } from "@/modules/platform/client";
+import { useMemo, useState } from "react";
+import { downloadFile, formatDay, formatRupees, toCsv, todayIST, useJson, whatsappText } from "@/modules/platform/client";
 import { paymentsOverview, type PartyStanding } from "../overview";
 import type { DueDirection, DueDTO } from "../types";
 
@@ -9,7 +9,6 @@ import type { DueDirection, DueDTO } from "../types";
 const COLOR: Record<DueDirection, string> = { receive: "#257de0", pay: "#f47230" };
 const NAME: Record<DueDirection, string> = { receive: "To receive (clients)", pay: "To pay (vendors)" };
 const INK = { primary: "#191919", secondary: "#666666", grid: "#e7e7e7" };
-const fmt = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 /** ₹ in Indian units for chart labels: 950 · 12.4 K · 3.2 L · 1.05 Cr */
 const inr = (n: number) => {
   const a = Math.abs(n);
@@ -24,22 +23,9 @@ const inr = (n: number) => {
  * aging, what falls due in the next four weeks, who owes / is owed the most, and the late list.
  */
 export function PaymentsDashboard() {
-  const [dues, setDues] = useState<DueDTO[] | null>(null);
-  const [err, setErr] = useState("");
+  const { data, error: err } = useJson<{ dues: DueDTO[] }>("/api/payments/overview");
+  const dues = data?.dues ?? null;
   const today = todayIST();
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      const r = await fetch("/api/payments/overview", { cache: "no-store" });
-      const body = await r.json().catch(() => ({}));
-      if (!live) return;
-      if (r.ok) setDues(body.dues);
-      else setErr(body.message ?? "Could not load");
-    })();
-    return () => {
-      live = false;
-    };
-  }, []);
   const o = useMemo(() => (dues ? paymentsOverview(dues, today) : null), [dues, today]);
 
   if (err) return <p role="alert" className="m-6 rounded bg-red-50 px-3 py-2 text-red-700">{err}</p>;
@@ -93,7 +79,7 @@ export function PaymentsDashboard() {
                 <tbody>
                   {o.late.slice(0, 15).map((d) => (
                     <tr key={d.id} className="border-t border-neutral-100">
-                      <td className="py-1.5 whitespace-nowrap">{fmt(d.dueDate)}<div className="font-mono text-xs text-neutral-400">{d.docNo}</div></td>
+                      <td className="py-1.5 whitespace-nowrap">{formatDay(d.dueDate)}<div className="font-mono text-xs text-neutral-400">{d.docNo}</div></td>
                       <td><Dot dir={d.direction} />{d.partyName}<div className="text-xs text-neutral-500">{d.direction === "pay" ? "we pay" : "pays us"}</div></td>
                       <td className="max-w-56 truncate" title={d.description}>{d.description}</td>
                       <td className="text-right font-semibold tabular-nums text-red-700">{d.daysLate}</td>
@@ -200,7 +186,7 @@ function PartyTable({ direction, rows }: { direction: DueDirection; rows: PartyS
                 <td className="py-1.5"><Link href={`/payments?tab=${direction}&q=${encodeURIComponent(p.partyName)}`} className="font-medium hover:underline">{p.partyName}</Link><div className="text-xs text-neutral-500">{p.openDues} open due{p.openDues === 1 ? "" : "s"}</div></td>
                 <td className="text-right tabular-nums">{formatRupees(p.outstanding)}</td>
                 <td className={`text-right tabular-nums ${p.overdue ? "font-semibold text-red-700" : "text-neutral-400"}`}>{p.overdue ? formatRupees(p.overdue) : "—"}</td>
-                <td className="pl-3 text-xs">{p.maxDaysLate ? <span className="text-red-700">⚠ up to {p.maxDaysLate} days late</span> : p.nextDueDate ? <span className="text-neutral-600">next due {fmt(p.nextDueDate)}</span> : null}</td>
+                <td className="pl-3 text-xs">{p.maxDaysLate ? <span className="text-red-700">⚠ up to {p.maxDaysLate} days late</span> : p.nextDueDate ? <span className="text-neutral-600">next due {formatDay(p.nextDueDate)}</span> : null}</td>
                 <td className="text-right">
                   {direction === "receive" && p.overdue > 0 && (
                     <button type="button" title="WhatsApp reminder" className="rounded px-1.5 text-emerald-700 hover:bg-emerald-50"

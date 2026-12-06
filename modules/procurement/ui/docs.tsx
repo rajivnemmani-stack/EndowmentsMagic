@@ -1,5 +1,5 @@
 "use client";
-import { formatNumber, formatRupees, type OrgDTO } from "@/modules/platform/client";
+import { formatDay, formatNumber, formatRupees, type OrgDTO } from "@/modules/platform/client";
 import type { GrnDTO, PoDTO } from "../types";
 import type { ItemDTO } from "@/modules/catalog/client";
 import type { SupplierDTO } from "@/modules/parties/client";
@@ -7,7 +7,6 @@ import type { SupplierDTO } from "@/modules/parties/client";
 /** Printable purchase order / material receipt, plus the WhatsApp text for each. Plain and readable. */
 
 export const rupees = formatRupees;
-export const fmtDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 export const PO_STATUS: Record<PoDTO["status"], { label: string; cls: string }> = {
   draft: { label: "Not sent yet", cls: "bg-neutral-100 text-neutral-700" },
@@ -27,7 +26,7 @@ function Letterhead({ org, title, no, date }: { org: OrgDTO; title: string; no: 
       <div className="text-right">
         <div className="text-xl font-bold uppercase tracking-wide">{title}</div>
         <div className="font-mono text-sm">{no}</div>
-        <div className="text-sm text-neutral-600">{fmtDate(date)}</div>
+        <div className="text-sm text-neutral-600">{formatDay(date)}</div>
       </div>
     </header>
   );
@@ -48,7 +47,7 @@ export function PoDoc({ po, org, supplier, items }: { po: PoDTO; org: OrgDTO; su
           {supplier?.gstin && <div className="text-neutral-600">GSTIN {supplier.gstin}</div>}
         </div>
         <div className="text-right">
-          {po.expectedDate && <div>Please deliver by <b>{fmtDate(po.expectedDate)}</b></div>}
+          {po.expectedDate && <div>Please deliver by <b>{formatDay(po.expectedDate)}</b></div>}
           <div className="text-neutral-600">Status: {PO_STATUS[po.status].label}</div>
         </div>
       </section>
@@ -89,7 +88,7 @@ export function ReceiptDoc({ grn, org, supplier, items }: { grn: GrnDTO; org: Or
         </div>
       </section>
       <ItemsTable
-        rows={grn.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, rate: l.rate, extra: `lot ${l.lotNo}${l.expiryDate ? ` · use by ${fmtDate(l.expiryDate)}` : ""}` }))}
+        rows={grn.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, rate: l.rate, extra: `lot ${l.lotNo}${l.expiryDate ? ` · use by ${formatDay(l.expiryDate)}` : ""}` }))}
         items={items}
         total={total}
         rateLabel={donation ? "Est. value / unit" : "Rate"}
@@ -160,7 +159,7 @@ export function poText(po: PoDTO, org: OrgDTO, supplier: SupplierDTO | undefined
     "",
     ...po.lines.map((l, i) => `${i + 1}. ${items.get(l.itemId)?.name} — *${formatNumber(l.qty, 3)} ${items.get(l.itemId)?.unit}*${l.rate ? ` @ ₹${l.rate}` : ""}`),
     "",
-    po.expectedDate ? `Please deliver by ${fmtDate(po.expectedDate)}.` : "Please confirm delivery date.",
+    po.expectedDate ? `Please deliver by ${formatDay(po.expectedDate)}.` : "Please confirm delivery date.",
     po.notes ?? "",
     "Thank you 🙏",
   ]
@@ -174,7 +173,7 @@ export function receiptText(grn: GrnDTO, org: OrgDTO, supplier: SupplierDTO | un
   return [
     `*${org.name}*`,
     donation ? `🙏 *Donation received — ${grn.grnNo}*` : `*Material received — ${grn.grnNo}*`,
-    `Date: ${fmtDate(grn.receivedOn)}`,
+    `Date: ${formatDay(grn.receivedOn)}`,
     donation ? `Donor: ${grn.donor?.name}` : `Vendor: ${supplier?.name ?? ""}${grn.poNo ? ` (order ${grn.poNo})` : ""}${grn.invoiceNo ? `, bill ${grn.invoiceNo}` : ""}`,
     "",
     ...grn.lines.map((l, i) => `${i + 1}. ${items.get(l.itemId)?.name} — ${formatNumber(l.qty, 3)} ${items.get(l.itemId)?.unit}`),

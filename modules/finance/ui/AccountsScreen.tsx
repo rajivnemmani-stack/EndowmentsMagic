@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { addDays, AuditLine, errorText, formatRupees, type OrgDTO, QueuedOffline, send, sentForApproval, todayIST } from "@/modules/platform/client";
+import { Fragment, useMemo, useState } from "react";
+import { addDays, AuditLine, errorText, formatDay, formatRupees, type OrgDTO, QueuedOffline, send, sentForApproval, todayIST, useJson } from "@/modules/platform/client";
 import type { AccountDTO, VoucherDTO } from "../types";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 import type { SupplierDTO } from "@/modules/parties/client";
@@ -29,27 +29,14 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "chart", label: "Chart of accounts" },
 ];
 export const rs = formatRupees;
-export const fmtDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 const field = "w-full rounded border border-neutral-300 px-2 py-1.5";
 
 function Accounts() {
   const sp = useSearchParams();
   const router = useRouter();
   const tab = (TABS.find((t) => t.key === sp.get("tab"))?.key ?? "money") as Tab;
-  const [books, setBooks] = useState<Books | null>(null);
-  const [org, setOrg] = useState<OrgDTO | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    const r = await fetch("/api/accounts");
-    const b = await r.json();
-    if (!r.ok) return setErr(b.message);
-    setBooks(b);
-  }, []);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void load();
-    void fetch("/api/org").then(async (r) => r.ok && setOrg((await r.json()).org));
-  }, [load]);
+  const { data: books, error: err, reload: load } = useJson<Books>("/api/accounts");
+  const org = useJson<{ org: OrgDTO }>("/api/org").data?.org ?? null;
 
   return (
     <div className="flex flex-1 flex-col bg-neutral-50 print:bg-white">
@@ -60,7 +47,7 @@ function Accounts() {
             {t.label}
           </button>
         ))}
-        {books?.lockedUpTo && <span className="mb-2 ml-auto text-xs text-neutral-500">🔒 Books locked up to {fmtDate(books.lockedUpTo)}</span>}
+        {books?.lockedUpTo && <span className="mb-2 ml-auto text-xs text-neutral-500">🔒 Books locked up to {formatDay(books.lockedUpTo)}</span>}
       </div>
       {err && <p role="alert" className="m-4 rounded bg-red-50 p-3 text-red-700">{err}</p>}
       {!books ? (
@@ -91,17 +78,11 @@ const FORMS: { key: Form; icon: string; title: string; hint: string; perm: "acco
 function MoneyTab({ books, reload }: { books: Books; reload: () => Promise<void> }) {
   const { can } = useSession();
   const [form, setForm] = useState<Form | null>(null);
-  const [recent, setRecent] = useState<VoucherDTO[]>([]);
   const [open, setOpen] = useState<number | null>(null);
   const today = todayIST();
-  const loadRecent = useCallback(async () => {
-    const r = await fetch(`/api/accounts/vouchers?from=${addDays(today, -6)}&to=${today}`);
-    if (r.ok) setRecent(((await r.json()).vouchers as VoucherDTO[]).reverse());
-  }, [today]);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void loadRecent();
-  }, [loadRecent]);
+  const week = useJson<{ vouchers: VoucherDTO[] }>(`/api/accounts/vouchers?from=${addDays(today, -6)}&to=${today}`);
+  const loadRecent = week.reload;
+  const recent = useMemo(() => [...(week.data?.vouchers ?? [])].reverse(), [week.data]);
   const cash = books.accounts.filter((a) => a.isCash && a.active);
   const owed = (books.balances[books.accounts.find((a) => a.systemKey === "creditors")?.code ?? ""] ?? 0) * -1;
 
@@ -383,7 +364,7 @@ function VoucherTable({ vouchers, open, setOpen, onChanged }: { vouchers: Vouche
         {vouchers.map((v) => (
           <Fragment key={v.id}>
             <tr onClick={() => setOpen(open === v.id ? null : v.id)} className={`cursor-pointer hover:bg-neutral-50 ${v.reversedById || v.reversesId ? "text-neutral-400" : ""}`}>
-              <td className="border-b border-neutral-100 px-3 py-2 whitespace-nowrap">{fmtDate(v.date)}</td>
+              <td className="border-b border-neutral-100 px-3 py-2 whitespace-nowrap">{formatDay(v.date)}</td>
               <td className="border-b border-neutral-100 px-3 py-2 font-mono text-xs">{v.voucherNo}</td>
               <td className="border-b border-neutral-100 px-3 py-2">
                 {v.narration}{v.partyName && <span className="text-neutral-500"> · {v.partyName}</span>}
@@ -429,16 +410,9 @@ function DayBook({ books, reload }: { books: Books; reload: () => Promise<void> 
   const [from, setFrom] = useState(addDays(today, -30));
   const [to, setTo] = useState(today);
   const [accountId, setAccountId] = useState(0);
-  const [list, setList] = useState<VoucherDTO[] | null>(null);
   const [open, setOpen] = useState<number | null>(null);
-  const load = useCallback(async () => {
-    const r = await fetch(`/api/accounts/vouchers?from=${from}&to=${to}${accountId ? `&accountId=${accountId}` : ""}`);
-    if (r.ok) setList(((await r.json()).vouchers as VoucherDTO[]).reverse());
-  }, [from, to, accountId]);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change
-    void load();
-  }, [load]);
+  const { data, reload: load } = useJson<{ vouchers: VoucherDTO[] }>(`/api/accounts/vouchers?from=${from}&to=${to}${accountId ? `&accountId=${accountId}` : ""}`);
+  const list = useMemo(() => (data ? [...data.vouchers].reverse() : null), [data]);
   const total = useMemo(() => (list ?? []).filter((v) => !v.reversedById && !v.reversesId).reduce((s, v) => s + v.total, 0), [list]);
   return (
     <div className="mx-auto w-full max-w-6xl p-4">
@@ -477,7 +451,7 @@ function ChartTab({ books, reload }: { books: Books; reload: () => Promise<void>
     if (opening && !reason?.trim()) return;
     try {
       await send("/api/accounts/lock", "POST", { upTo, reason }, opening ? "Unlock books" : "Lock books");
-      setMsg(upTo ? `Locked up to ${fmtDate(upTo)}.` : "Unlocked.");
+      setMsg(upTo ? `Locked up to ${formatDay(upTo)}.` : "Unlocked.");
       await reload();
     } catch (e) {
       if (sentForApproval(e)) {

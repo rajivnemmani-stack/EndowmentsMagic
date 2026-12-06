@@ -1,6 +1,6 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ApiRejected, AuditLine, type EntityDTO, errorText, QueuedOffline, send } from "@/modules/platform/client";
+import { useMemo, useState } from "react";
+import { ApiRejected, AuditLine, type EntityDTO, errorText, inputClass, QueuedOffline, send, useJson } from "@/modules/platform/client";
 import { PERMISSIONS } from "../permissions";
 import { AccessMatrix } from "./AccessMatrix";
 import { RequirePermission, useSession } from "./session";
@@ -18,29 +18,21 @@ export function UsersScreen() {
   );
 }
 
+const NO_ROLES: RoleDTO[] = [];
+
 function Users() {
-  const [users, setUsers] = useState<UserDTO[] | null>(null);
-  const [roles, setRoles] = useState<RoleDTO[]>([]);
+  const { data, error, reload: load, setData } = useJson<{ users: UserDTO[]; roles: RoleDTO[] }>("/api/users");
+  const users = data?.users ?? null;
+  const roles = data?.roles ?? NO_ROLES;
+  const setRoles = (r: RoleDTO[]) => setData((d) => d && { ...d, roles: r });
   // the tab is in the address (?tab=roles), so the menu can link straight to it
   const sp = useSearchParams();
   const router = useRouter();
   const tab: Tab = TAB_KEYS.find((k) => k === sp.get("tab")) ?? "users";
   const setTab = (k: Tab) => router.replace(`/users?tab=${k}`);
-  const [error, setError] = useState<string | null>(null);
   const { me, can } = useSession();
   const showEntities = can("entities.manage") || (me?.entities.length ?? 0) > 1;
 
-  const load = useCallback(async () => {
-    const u = await fetch("/api/users");
-    if (!u.ok) return setError((await u.json()).message);
-    const body = await u.json();
-    setUsers(body.users);
-    setRoles(body.roles);
-  }, []);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void load();
-  }, [load]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-neutral-50">
@@ -186,7 +178,6 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
     }
   }
 
-  const field = "w-full rounded border border-neutral-300 px-2 py-1.5 text-sm";
   return (
     <aside className="w-[25rem] shrink-0 overflow-auto border-l border-neutral-200 bg-white">
       <form onSubmit={save} className="space-y-4 p-4" data-testid="user-form" onKeyDown={(e) => e.key === "Escape" && onClose()}>
@@ -196,20 +187,20 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
         </div>
         <label className="block text-sm">
           <span className="mb-1 block text-neutral-600">Full name *</span>
-          <input autoFocus required value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} className={field} name="displayName" />
+          <input autoFocus required value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} className={inputClass} name="displayName" />
         </label>
         <label className="block text-sm">
           <span className="mb-1 block text-neutral-600">Username * <span className="text-xs text-neutral-400">(used to sign in; can&apos;t be changed later)</span></span>
           <input required disabled={!!user} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value.toLowerCase().replace(/\s/g, "") })}
-            className={`${field} font-mono disabled:bg-neutral-50`} name="username" placeholder="e.g. ramesh" minLength={3} maxLength={32} />
+            className={`${inputClass} font-mono disabled:bg-neutral-50`} name="username" placeholder="e.g. ramesh" minLength={3} maxLength={32} />
         </label>
         <label className="block text-sm">
           <span className="mb-1 block text-neutral-600">Mobile number <span className="text-xs text-neutral-400">(optional, must be unique)</span></span>
-          <input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} className={field} name="phone" inputMode="tel" placeholder="98xxxxxxxx" />
+          <input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} className={inputClass} name="phone" inputMode="tel" placeholder="98xxxxxxxx" />
         </label>
         <label className="block text-sm">
           <span className="mb-1 block text-neutral-600">Role *</span>
-          <select disabled={isMe} value={f.roleId} onChange={(e) => setF({ ...f, roleId: Number(e.target.value) })} className={field} name="role">
+          <select disabled={isMe} value={f.roleId} onChange={(e) => setF({ ...f, roleId: Number(e.target.value) })} className={inputClass} name="role">
             {roles.map((r) => (
               <option key={r.id} value={r.id}>{r.name}</option>
             ))}
@@ -225,7 +216,7 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
         )}
         <label className="block text-sm">
           <span className="mb-1 block text-neutral-600">{user ? "New temporary password" : "Temporary password *"}</span>
-          <input type="text" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} className={`${field} font-mono`} name="password"
+          <input type="text" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} className={`${inputClass} font-mono`} name="password"
             required={!user} minLength={user ? undefined : 8} placeholder="at least 8 characters" autoComplete="off" />
           <span className="mt-1 block text-xs text-neutral-500">They will be asked to choose their own password the first time they sign in.</span>
         </label>
@@ -390,19 +381,12 @@ function AddExisting({ roles, onDone }: { roles: RoleDTO[]; onDone: () => Promis
 
 function EntitiesTab() {
   const { me, can, switchEntity } = useSession();
-  const [list, setList] = useState<EntityDTO[] | null>(null);
+  const { data, reload: load } = useJson<{ entities: EntityDTO[] }>("/api/entities");
+  const list = data?.entities ?? null;
   const [creating, setCreating] = useState(false);
   const [f, setF] = useState({ name: "", nameLocal: "", copy: true });
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
-    const r = await fetch("/api/entities");
-    if (r.ok) setList((await r.json()).entities);
-  }, []);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void load();
-  }, [load]);
   async function create(e: React.FormEvent) {
     e.preventDefault();
     setErr(null);

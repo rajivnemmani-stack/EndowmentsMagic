@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type ItemDTO, type ItemType, type Masters, useMasters } from "@/modules/catalog/client";
-import { errorText, formatNumber, itemNames, QueuedOffline, send, todayIST, useDraft, useI18n } from "@/modules/platform/client";
+import { errorText, formatDay, formatDayShort, formatNumber, itemNames, QueuedOffline, send, todayIST, useDraft, useI18n, useJson } from "@/modules/platform/client";
 import { daysLeft } from "../inventory-math";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 import type { LotDTO, MoveDTO, ProductionPlanDTO, StockRowDTO } from "../types";
@@ -142,21 +142,11 @@ function Inventory() {
 /** Every batch (lot) in stock, earliest expiry first: what to sell / use first. */
 function BatchTable({ data, itemType, onOpen }: { data: Masters; itemType: ItemType; onOpen: (id: number) => void }) {
   const { lang, unitLabel } = useI18n();
-  const [lots, setLots] = useState<LotDTO[] | null>(null);
+  const lots = useJson<{ lots: LotDTO[] }>(`/api/inventory/lots?type=${itemType}`).data?.lots ?? null;
   const [q, setQ] = useState("");
-  useEffect(() => {
-    let live = true;
-    void fetch(`/api/inventory/lots?type=${itemType}`).then(async (r) => {
-      if (live && r.ok) setLots((await r.json()).lots);
-    });
-    return () => {
-      live = false;
-    };
-  }, [itemType]);
   const byId = new Map(data.items.map((i) => [i.id, i]));
   const store = new Map(data.storages.map((st) => [st.id, st.name]));
   const today = todayIST();
-  const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
   const th = "border-b border-neutral-200 px-4 py-2 text-left";
   const td = "border-b border-neutral-100 px-4 py-2";
   if (!lots) return <div className="h-40 animate-pulse bg-white" />;
@@ -196,8 +186,8 @@ function BatchTable({ data, itemType, onOpen }: { data: Masters; itemType: ItemT
               <tr key={l.lotId} onClick={() => onOpen(l.itemId)} className={`cursor-pointer hover:bg-neutral-50 ${left !== null && left < 0 ? "bg-red-50/50" : ""}`} data-testid={`batch-${l.lotNo}`}>
                 <td className={td}><span className="font-medium">{it ? itemNames(it, lang).primary : `#${l.itemId}`}</span></td>
                 <td className={`${td} font-mono text-xs`}>{l.lotNo}</td>
-                <td className={td}>{fmt(l.receivedOn)}</td>
-                <td className={td}>{l.expiryDate ? fmt(l.expiryDate) : "—"}</td>
+                <td className={td}>{formatDay(l.receivedOn)}</td>
+                <td className={td}>{l.expiryDate ? formatDay(l.expiryDate) : "—"}</td>
                 <td className={td}>{badge}</td>
                 <td className={`${td} tabular text-right font-semibold`}>{formatNumber(l.balance, 3)} <span className="text-xs font-normal text-neutral-500">{it ? unitLabel(it.unit) : ""}</span></td>
                 <td className={`${td} text-neutral-600`}>{l.storageId ? store.get(l.storageId) : "—"}</td>
@@ -248,7 +238,7 @@ function StockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]; dat
               <td className={td}>
                 {r?.nextExpiry ? (
                   <span className={left !== null && left <= 1 ? "text-amber-800" : "text-neutral-600"}>
-                    {new Date(`${r.nextExpiry}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                    {formatDayShort(r.nextExpiry)}
                     <span className="ml-1 text-xs">({left === 0 ? "today" : left === 1 ? "tomorrow" : `in ${left} days`})</span>
                   </span>
                 ) : (
@@ -461,7 +451,7 @@ function ProduceDialog({ data, onClose, onDone }: { data: Masters; onClose: () =
             <label className="block"><span className="mb-1 block font-medium">Best before (expiry)</span>
               <input type="date" min={f.date} value={f.expiryDate} required={!autoExpiry} onChange={(e) => setF({ ...f, expiryDate: e.target.value })} className={field} data-testid="produce-expiry" />
               <span className="mt-1 block text-xs text-neutral-500">
-                {f.expiryDate ? "Set by you" : autoExpiry ? `${new Date(`${autoExpiry}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} — from shelf life (${it.shelfLifeDays} days)` : "Required: this product has no shelf life set"}
+                {f.expiryDate ? "Set by you" : autoExpiry ? `${formatDay(autoExpiry)} — from shelf life (${it.shelfLifeDays} days)` : "Required: this product has no shelf life set"}
               </span>
             </label>
           </div>
@@ -549,21 +539,14 @@ function IssueDialog({ data, itemType, stock, onClose, onDone }: { data: Masters
 function LotsDrawer({ itemId, data, onClose, onChanged }: { itemId: number; data: Masters; onClose: () => void; onChanged: () => Promise<void> }) {
   const { lang, unitLabel } = useI18n();
   const { can } = useSession();
-  const [lots, setLots] = useState<LotDTO[] | null>(null);
+  const { data: got, error: loadErr, reload: load } = useJson<{ lots: LotDTO[] }>(`/api/inventory/lots?itemId=${itemId}`);
+  const lots = got?.lots ?? (loadErr ? [] : null);
   const [fix, setFix] = useState<{ lotId: number; counted: string; reason: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const it = data.items.find((i) => i.id === itemId)!;
   const store = new Map(data.storages.map((s) => [s.id, s.name]));
   const today = todayIST();
 
-  const load = useCallback(async () => {
-    const r = await fetch(`/api/inventory/lots?itemId=${itemId}`);
-    setLots(r.ok ? (await r.json()).lots : []);
-  }, [itemId]);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void load();
-  }, [load]);
 
   async function saveFix(lot: LotDTO) {
     if (!fix) return;
@@ -693,16 +676,8 @@ function HistoryTab({ data }: { data: Masters }) {
   const [from, setFrom] = useState(addDaysLocal(today, -30));
   const [to, setTo] = useState(today);
   const [type, setType] = useState<"" | ItemType>("");
-  const [moves, setMoves] = useState<MoveDTO[]>([]);
+  const moves = useJson<{ moves: MoveDTO[] }>(`/api/inventory/moves?from=${from}&to=${to}${type ? `&type=${type}` : ""}`).data?.moves ?? [];
   const byId = new Map(data.items.map((i) => [i.id, i]));
-  useEffect(() => {
-    const ctl = new AbortController();
-    void fetch(`/api/inventory/moves?from=${from}&to=${to}${type ? `&type=${type}` : ""}`, { signal: ctl.signal })
-      .then((r) => r.json())
-      .then((b) => setMoves(b.moves ?? []))
-      .catch(() => {});
-    return () => ctl.abort();
-  }, [from, to, type]);
   return (
     <div className="p-4">
       <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">

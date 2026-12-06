@@ -2,7 +2,7 @@
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useSession } from "@/modules/identity/client";
-import { errorText, send, useI18n, type MsgKey } from "@/modules/platform/client";
+import { errorText, formatDateTime, type MsgKey, send, useI18n } from "@/modules/platform/client";
 import type { ApprovalDTO, ApprovalStatus, SnapshotRows } from "../types";
 import { APPROVALS_CHANGED } from "./events";
 
@@ -19,7 +19,7 @@ const STATUS_STYLE: Record<ApprovalStatus, string> = {
 const STATUS_ICON: Record<ApprovalStatus, string> = { pending: "⏳", applying: "⚙", approved: "✓", rejected: "✕", withdrawn: "↩", failed: "⚠" };
 const STEP_TEXT = { submitted: "Requested", approved: "Approved", rejected: "Rejected", withdrawn: "Withdrawn", failed: "Could not apply" } as const;
 
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "");
+const when = (iso: string | null) => (iso ? formatDateTime(iso) : "");
 const show = (v: SnapshotRows[number][1] | undefined) => (v === null || v === undefined || v === "" ? "—" : String(v));
 
 /**

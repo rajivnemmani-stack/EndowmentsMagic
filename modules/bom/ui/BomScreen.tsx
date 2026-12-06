@@ -3,7 +3,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type ItemDTO, useMasters } from "@/modules/catalog/client";
 import { perUnit, requirement } from "../bom-math";
-import { errorText, formatNumber, itemNames, send, sentForApproval, useI18n } from "@/modules/platform/client";
+import { errorText, formatNumber, itemNames, send, sentForApproval, useI18n, useJson } from "@/modules/platform/client";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 import type { BomDTO, BomLineDTO, BomSummaryDTO } from "../types";
 
@@ -24,21 +24,12 @@ function Bom() {
   const { lang } = useI18n();
   const router = useRouter();
   const sp = useSearchParams();
-  const [summaries, setSummaries] = useState<BomSummaryDTO[]>([]);
+  const { data: list, reload: loadSummaries } = useJson<{ summaries: BomSummaryDTO[] }>("/api/boms");
   const [q, setQ] = useState("");
-
-  const loadSummaries = useCallback(async () => {
-    const r = await fetch("/api/boms");
-    if (r.ok) setSummaries((await r.json()).summaries);
-  }, []);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void loadSummaries();
-  }, [loadSummaries]);
 
   const products = useMemo(() => (data?.items ?? []).filter((i) => i.itemType === "finished_good" && i.active), [data]);
   const selectedId = Number(sp.get("item")) || products[0]?.id;
-  const byItem = new Map(summaries.map((s) => [s.itemId, s]));
+  const byItem = new Map((list?.summaries ?? []).map((s) => [s.itemId, s]));
   const shown = products.filter((p) => !q || `${p.name} ${p.nameLocal ?? ""}`.toLowerCase().includes(q.toLowerCase()));
   const missing = products.filter((p) => !byItem.get(p.id)?.activeVersion).length;
 

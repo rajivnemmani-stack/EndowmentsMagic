@@ -1,6 +1,6 @@
 "use client";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { AuditLine, errorText, isDay, QueuedOffline, send, sentForApproval, todayIST, useI18n } from "@/modules/platform/client";
+import { Fragment, useMemo, useState } from "react";
+import { AuditLine, errorText, formatDay, isDay, QueuedOffline, send, sentForApproval, todayIST, useI18n, useJson } from "@/modules/platform/client";
 import { useSession } from "@/modules/identity/client";
 import type { ItemDTO, Masters } from "@/modules/catalog/client";
 
@@ -18,7 +18,6 @@ type Revision = {
 };
 
 const rs = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 /**
  * Price master for finished goods. A price change is entered *with the date it starts*; past
@@ -28,20 +27,12 @@ export function PricesTab({ data }: { data: Masters }) {
   const { lang } = useI18n();
   const { can } = useSession();
   const editable = can("prices.edit");
-  const [revs, setRevs] = useState<Revision[] | null>(null);
+  const { data: got, error: loadErr, reload: load } = useJson<{ revisions: Revision[] }>("/api/prices");
+  const revs = got?.revisions ?? null;
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
 
-  const load = useCallback(async () => {
-    const r = await fetch("/api/prices");
-    if (r.ok) setRevs((await r.json()).revisions);
-    else setErr((await r.json().catch(() => ({}))).message ?? "Could not load prices");
-  }, []);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void load();
-  }, [load]);
 
   const products = useMemo(() => data.items.filter((i) => i.itemType === "finished_good" && i.active), [data.items]);
   const byItem = useMemo(() => {
@@ -52,7 +43,7 @@ export function PricesTab({ data }: { data: Masters }) {
   const name = (it: ItemDTO) => (lang !== "en" && it.nameLocal ? `${it.name} / ${it.nameLocal}` : it.name);
 
   async function withdraw(r: Revision) {
-    if (!confirm(`Withdraw the change to ${rs(r.price)} from ${fmt(r.effectiveFrom)}?`)) return;
+    if (!confirm(`Withdraw the change to ${rs(r.price)} from ${formatDay(r.effectiveFrom)}?`)) return;
     try {
       await send(`/api/prices/${r.id}`, "DELETE", undefined, "Withdraw price change");
       await load();
@@ -76,7 +67,7 @@ export function PricesTab({ data }: { data: Masters }) {
           </button>
         )}
       </div>
-      {err && <p role="alert" className="mb-3 max-w-5xl rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+      {(err ?? loadErr) && <p role="alert" className="mb-3 max-w-5xl rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err ?? loadErr}</p>}
       {!revs ? (
         <div className="h-40 max-w-5xl animate-pulse rounded bg-neutral-100" />
       ) : (
@@ -102,7 +93,7 @@ export function PricesTab({ data }: { data: Masters }) {
                       {cur ? (
                         <>
                           <b className="tabular-nums">{rs(cur.price)}</b>
-                          <div className="text-xs text-neutral-500">since {fmt(cur.effectiveFrom)}</div>
+                          <div className="text-xs text-neutral-500">since {formatDay(cur.effectiveFrom)}</div>
                         </>
                       ) : (
                         <span className="text-amber-700">Not set</span>
@@ -111,7 +102,7 @@ export function PricesTab({ data }: { data: Masters }) {
                     <td className="border-b border-neutral-100 px-2 py-2">
                       {next ? (
                         <span>
-                          <b className="tabular-nums">{rs(next.price)}</b> from {fmt(next.effectiveFrom)}
+                          <b className="tabular-nums">{rs(next.price)}</b> from {formatDay(next.effectiveFrom)}
                           {editable && (
                             <button type="button" onClick={() => void withdraw(next)} className="ml-2 text-xs text-red-700 underline">Withdraw</button>
                           )}
@@ -135,7 +126,7 @@ export function PricesTab({ data }: { data: Masters }) {
                           <tbody>
                             {list.map((r) => (
                               <tr key={r.id}>
-                                <td className="py-1 pr-4">from <b>{fmt(r.effectiveFrom)}</b></td>
+                                <td className="py-1 pr-4">from <b>{formatDay(r.effectiveFrom)}</b></td>
                                 <td className="py-1 pr-4 text-right tabular-nums">{rs(r.price)}</td>
                                 <td className="py-1 pr-4">
                                   {r.state === "current" ? <span className="rounded bg-green-100 px-1.5 text-green-800">in force</span> : r.state === "upcoming" ? <span className="rounded bg-blue-100 px-1.5 text-blue-800">scheduled</span> : <span className="text-neutral-500">earlier</span>}

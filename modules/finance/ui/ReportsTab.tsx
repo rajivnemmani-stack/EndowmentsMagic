@@ -1,10 +1,10 @@
 "use client";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { addDays, downloadFile, toCsv, todayIST } from "@/modules/platform/client";
+import { useMemo, useState } from "react";
+import { addDays, downloadFile, formatDay, toCsv, todayIST, useJson } from "@/modules/platform/client";
 import type { Statement } from "../types";
 import { useSession } from "@/modules/identity/client";
-import { fmtDate, rs, type Books } from "./AccountsScreen";
+import { rs, type Books } from "./AccountsScreen";
 
 type Kind = "ie" | "rp" | "bs" | "tb" | "ledger" | "vendors";
 const REPORTS: { key: Kind; title: string; hint: string }[] = [
@@ -42,23 +42,11 @@ export function ReportsTab({ books, orgName }: { books: Books; orgName: string }
   const [to, setTo] = useState(today);
   const [scope, setScope] = useState<"active" | "all">("active");
   const [accountId, setAccountId] = useState(Number(sp.get("account")) || books.accounts.find((a) => a.systemKey === "cash_counter")?.id || 0);
-  const [data, setData] = useState<Statement | Ledger | Vendors | null>(null);
-  const [err, setErr] = useState<string | null>(null);
   const many = (me?.entities.length ?? 0) > 1;
 
-  const load = useCallback(async () => {
-    setData(null);
-    const q = new URLSearchParams({ kind, from, to, scope: kind === "ledger" ? "active" : scope, ...(kind === "ledger" ? { accountId: String(accountId) } : {}) });
-    const r = await fetch(`/api/accounts/reports?${q}`);
-    const b = await r.json();
-    if (!r.ok) return setErr(b.message);
-    setErr(null);
-    setData(b);
-  }, [kind, from, to, scope, accountId]);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on filter change
-    void load();
-  }, [load]);
+  const q = new URLSearchParams({ kind, from, to, scope: kind === "ledger" ? "active" : scope, ...(kind === "ledger" ? { accountId: String(accountId) } : {}) });
+  // a new report starts blank rather than showing the previous one
+  const { data, error: err } = useJson<Statement | Ledger | Vendors>(`/api/accounts/reports?${q}`, { reset: true });
 
   const presets = useMemo(() => {
     const fy = fyStart(today);
@@ -248,7 +236,7 @@ function LedgerView({ l, orgName }: { l: Ledger; orgName: string }) {
           <tr className="font-medium"><td className="px-2 py-1" colSpan={6}>Opening balance</td><td className="px-2 py-1 text-right">{rs(l.opening)}</td></tr>
           {l.entries.map((e) => (
             <tr key={e.id} className={e.reversed ? "text-neutral-400" : ""}>
-              <td className="whitespace-nowrap border-b border-neutral-100 px-2 py-1">{fmtDate(e.date)}</td>
+              <td className="whitespace-nowrap border-b border-neutral-100 px-2 py-1">{formatDay(e.date)}</td>
               <td className="border-b border-neutral-100 px-2 py-1 font-mono text-xs">{e.voucherNo}</td>
               <td className="border-b border-neutral-100 px-2 py-1">{e.narration}{e.supplier && <span className="text-neutral-500"> · {e.supplier}</span>}</td>
               <td className="border-b border-neutral-100 px-2 py-1 text-xs text-neutral-600">{e.against}</td>
@@ -287,7 +275,7 @@ function VendorsView({ v }: { v: Vendors }) {
               {multi && <td className="border-b border-neutral-100 px-2 py-1.5 text-neutral-600">{r.entity}</td>}
               <td className="border-b border-neutral-100 px-2 py-1.5 text-right font-semibold">{r.balance < 0 ? `${rs(-r.balance)} advance` : rs(r.balance)}</td>
               {r.buckets.map((b, i) => <td key={i} className={`border-b border-neutral-100 px-2 py-1.5 text-right ${i === 3 && b > 0 ? "text-red-700" : ""}`}>{b ? rs(b) : "–"}</td>)}
-              <td className="border-b border-neutral-100 px-2 py-1.5 text-right">{r.oldest ? fmtDate(r.oldest) : "–"}</td>
+              <td className="border-b border-neutral-100 px-2 py-1.5 text-right">{r.oldest ? formatDay(r.oldest) : "–"}</td>
             </tr>
           ))}
           <tr className="font-semibold"><td className="border-t-2 border-neutral-300 px-2 py-1.5" colSpan={multi ? 2 : 1}>Total</td><td className="border-t-2 border-neutral-300 px-2 py-1.5 text-right">{rs(total)}</td><td colSpan={5} className="border-t-2 border-neutral-300" /></tr>

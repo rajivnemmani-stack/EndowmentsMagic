@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
-import { downloadFile, emailText, formatNumber, formatRupees, type OrgDTO, type PeriodKind, type PeriodRange, recentPeriods, shareFile, textTable, toCsv, todayIST, whatsappText } from "@/modules/platform/client";
+import { useMemo, useState } from "react";
+import { downloadFile, emailText, formatNumber, formatRupees, type OrgDTO, type PeriodKind, type PeriodRange, recentPeriods, shareFile, textTable, toCsv, todayIST, useJson, whatsappText } from "@/modules/platform/client";
 import type { ReportMeta, ReportRow, ReportTable } from "../reports";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 
@@ -19,43 +19,20 @@ export function ReportsScreen() {
   );
 }
 
+const NO_REPORTS: ReportMeta[] = [];
+
 function Reports() {
-  const [org, setOrg] = useState<OrgDTO | null>(null);
-  const [catalogue, setCatalogue] = useState<ReportMeta[]>([]);
-  const [key, setKey] = useState<string | null>(null);
+  const org = useJson<{ org: OrgDTO }>("/api/org").data?.org ?? null;
+  const catalogue = useJson<{ reports: ReportMeta[] }>("/api/reports").data?.reports ?? NO_REPORTS;
+  const [picked, setKey] = useState<string | null>(null);
+  const key = picked ?? catalogue[0]?.key ?? null;
   const [kind, setKind] = useState<PeriodKind>("month");
   const periods = useMemo(() => recentPeriods(kind, todayIST(), kind === "month" ? 24 : kind === "quarter" ? 12 : 5), [kind]);
   const [period, setPeriod] = useState<string>(periods[0]?.key ?? "");
-  const [result, setResult] = useState<Result | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    void fetch("/api/org").then(async (r) => r.ok && setOrg((await r.json()).org));
-    void fetch("/api/reports").then(async (r) => {
-      if (!r.ok) return;
-      const list = (await r.json()).reports as ReportMeta[];
-      setCatalogue(list);
-      setKey((k) => k ?? list[0]?.key ?? null);
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!key || !period) return;
-    const ctl = new AbortController();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag for the fetch below
-    setLoading(true);
-    setError(null);
-    fetch(`/api/reports/${key}?kind=${kind}&period=${encodeURIComponent(period)}`, { signal: ctl.signal })
-      .then(async (r) => {
-        const b = await r.json();
-        if (!r.ok) throw new Error(b.message ?? "Could not load the report");
-        setResult(b);
-      })
-      .catch((e) => e.name !== "AbortError" && setError(navigator.onLine ? e.message : "No internet connection — connect and try again."))
-      .finally(() => setLoading(false));
-    return () => ctl.abort();
-  }, [key, kind, period]);
+  // the previous report stays (dimmed) while the next one loads
+  const report = useJson<Result>(key && period ? `/api/reports/${key}?kind=${kind}&period=${encodeURIComponent(period)}` : null);
+  const { data: result, loading } = report;
+  const error = loading ? null : report.error;
 
   const changeKind = (k: PeriodKind) => {
     setKind(k);

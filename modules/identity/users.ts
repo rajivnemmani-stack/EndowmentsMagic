@@ -6,7 +6,7 @@ import { organizations } from "@/modules/platform/schema";
 import { roles, sessions, userAccess, users } from "./schema";
 import type { Actor } from "./auth";
 import { hashPassword, passwordProblem } from "./password";
-import { ALL_PERMISSIONS, isPermission } from "./permissions";
+import { ADMIN_PERMISSIONS, isPermission } from "./permissions";
 import type { RoleDTO, UserDTO } from "./types";
 
 /**
@@ -269,7 +269,7 @@ export async function updateRole(a: Actor, id: number, input: z.infer<typeof Rol
   const db = await getDb();
   const role = await roleIn(a.orgId, id);
   // the built-in Administrator role always keeps every permission
-  const permissions = role.code === "admin" ? ALL_PERMISSIONS : input.permissions;
+  const permissions = role.code === "admin" ? ADMIN_PERMISSIONS : input.permissions;
   if (role.permissions.includes("users.manage") && !permissions.includes("users.manage") && (await managersLeft(a.orgId, undefined, id)) === 0)
     throw new ApiError(409, "last_admin", "At least one active user must be able to manage users");
   try {

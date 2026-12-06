@@ -9,7 +9,8 @@ import type { MsgKey } from "@/modules/platform/client";
 export interface MenuLink {
   href: string;
   label: MsgKey;
-  perm: Permission;
+  /** null = everyone signed in */
+  perm: Permission | null;
 }
 export interface MenuGroup {
   label: MsgKey;
@@ -56,7 +57,17 @@ const MENU: MenuGroup[] = [
       { href: "/accounts?tab=chart", label: "navChart", perm: "accounts.view" },
     ],
   },
+  {
+    label: "navGroupPayments",
+    paths: ["/payments"],
+    links: [
+      { href: "/payments?tab=receive", label: "navToReceive", perm: "payments.view" },
+      { href: "/payments?tab=pay", label: "navToPay", perm: "payments.view" },
+      { href: "/payments?tab=clients", label: "navClients", perm: "payments.view" },
+    ],
+  },
   { label: "navReports", paths: ["/reports"], links: [{ href: "/reports", label: "navReports", perm: "reports.view" }] },
+  { label: "navApprovals", paths: ["/approvals"], links: [{ href: "/approvals", label: "navApprovals", perm: null }] },
   {
     label: "navGroupSetup",
     paths: ["/masters", "/users", "/settings"],
@@ -68,7 +79,9 @@ const MENU: MenuGroup[] = [
       { href: "/masters/units", label: "navUnits", perm: "masters.view" },
       { href: "/masters/storage", label: "navStorage", perm: "masters.view" },
       { href: "/purchases?tab=vendors", label: "navVendors", perm: "purchases.view" },
+      { href: "/payments?tab=clients", label: "navClients", perm: "payments.view" },
       { href: "/users?tab=users", label: "navUsers", perm: "users.manage" },
+      { href: "/users?tab=access", label: "navAccess", perm: "users.manage" },
       { href: "/users?tab=entities", label: "navEntities", perm: "users.manage" },
       { href: "/settings", label: "navSettings", perm: "settings.edit" },
     ],
@@ -77,7 +90,7 @@ const MENU: MenuGroup[] = [
 
 /** The groups and links this person may see. */
 export function visibleMenu(can: (p: Permission) => boolean): MenuGroup[] {
-  return MENU.map((g) => ({ ...g, links: g.links.filter((l) => can(l.perm)) })).filter((g) => g.links.length);
+  return MENU.map((g) => ({ ...g, links: g.links.filter((l) => l.perm === null || can(l.perm)) })).filter((g) => g.links.length);
 }
 
 /** The first screen this person may open (home page). */

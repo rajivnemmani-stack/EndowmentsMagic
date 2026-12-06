@@ -1,8 +1,6 @@
-import { body, idempotencyKey, replayable } from "@/modules/platform";
+import { body } from "@/modules/platform";
 import { guarded } from "@/modules/identity";
-import { StorageInput, createStorage } from "@/modules/catalog";
+import { StorageInput } from "@/modules/catalog";
+import { CONTROLLED, controlled } from "../_approvals";
 
-export const POST = guarded("masters.edit", async (req, me) => {
-  const input = await body(req, StorageInput);
-  return replayable(me, idempotencyKey(req), "storages.create", async () => ({ storage: await createStorage(me, input) }));
-});
+export const POST = guarded("masters.edit", async (req, me) => controlled(req, me, CONTROLLED.storageCreate, await body(req, StorageInput)));

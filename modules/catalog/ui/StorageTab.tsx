@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { errorText } from "@/modules/platform/client";
+import { errorText, sentForApproval } from "@/modules/platform/client";
 import type { StorageDTO } from "../types";
 import { api, type Masters } from "./useMasters";
 
@@ -24,7 +24,7 @@ export function StorageTab({ data, setData, readOnly }: { data: Masters; setData
         : await api<{ storage: StorageDTO }>("/api/storages", "POST", body, `Add storage ${d.code}`);
       setData((m) => m && { ...m, storages: id ? m.storages.map((x) => (x.id === id ? storage : x)) : [...m.storages, storage] });
     } catch (e) {
-      setErr(errorText(e));
+      if (!sentForApproval(e)) setErr(errorText(e));
     }
   }
 

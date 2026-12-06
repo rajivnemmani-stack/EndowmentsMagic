@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { addDays, AuditLine, errorText, formatRupees, type OrgDTO, QueuedOffline, send, todayIST } from "@/modules/platform/client";
+import { addDays, AuditLine, errorText, formatRupees, type OrgDTO, QueuedOffline, send, sentForApproval, todayIST } from "@/modules/platform/client";
 import type { AccountDTO, VoucherDTO } from "../types";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 import type { SupplierDTO } from "@/modules/parties/client";
@@ -370,7 +370,7 @@ function VoucherTable({ vouchers, open, setOpen, onChanged }: { vouchers: Vouche
       await send(`/api/accounts/vouchers/${v.id}/reverse`, "POST", { reason }, `Reverse ${v.voucherNo}`);
       await onChanged();
     } catch (e) {
-      alert(errorText(e));
+      if (!sentForApproval(e)) alert(errorText(e));
     }
   }
   if (!vouchers.length) return <p className="px-4 py-8 text-center text-sm text-neutral-500">No entries.</p>;
@@ -471,12 +471,19 @@ function ChartTab({ books, reload }: { books: Books; reload: () => Promise<void>
   const [lock, setLock] = useState(books.lockedUpTo ?? "");
   const [msg, setMsg] = useState<string | null>(null);
   async function saveLock(upTo: string | null) {
+    // opening locked days is a change to closed books: it needs a reason (and approval)
+    const opening = books.lockedUpTo !== null && (upTo === null || upTo < books.lockedUpTo);
+    const reason = opening ? window.prompt("Why do the locked days need to be opened?") : null;
+    if (opening && !reason?.trim()) return;
     try {
-      await send("/api/accounts/lock", "POST", { upTo }, "Lock books");
+      await send("/api/accounts/lock", "POST", { upTo, reason }, opening ? "Unlock books" : "Lock books");
       setMsg(upTo ? `Locked up to ${fmtDate(upTo)}.` : "Unlocked.");
       await reload();
     } catch (e) {
-      setMsg(errorText(e));
+      if (sentForApproval(e)) {
+        setLock(books.lockedUpTo ?? "");
+        setMsg(e.message);
+      } else setMsg(errorText(e));
     }
   }
   return (
@@ -533,7 +540,8 @@ function AccountForm({ account, onClose, onSaved }: { account: AccountDTO | null
       await send(account ? `/api/accounts/${account.id}` : "/api/accounts", account ? "PUT" : "POST", { ...f, nameLocal: f.nameLocal || null }, `Save account ${f.name}`);
       await onSaved();
     } catch (x) {
-      setErr(errorText(x));
+      if (sentForApproval(x)) onClose();
+      else setErr(errorText(x));
     }
   }
   return (

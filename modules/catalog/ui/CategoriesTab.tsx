@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { useI18n } from "@/modules/platform/client";
+import { errorText, sentForApproval, useI18n } from "@/modules/platform/client";
 import { useSession } from "@/modules/identity/client";
 import type { CategoryDTO, ItemType } from "../types";
 import { api, type Masters } from "./useMasters";
@@ -27,7 +27,7 @@ export function CategoriesTab({ data, setData, itemType, readOnly }: { data: Mas
         : await api<{ category: CategoryDTO }>("/api/categories", "POST", { ...body, sortOrder: cats.length });
       setData((m) => m && { ...m, categories: id ? m.categories.map((c) => (c.id === id ? category : c)) : [...m.categories, category] });
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      if (!sentForApproval(e)) setErr(errorText(e));
     }
   }
 
@@ -44,7 +44,7 @@ export function CategoriesTab({ data, setData, itemType, readOnly }: { data: Mas
           },
       );
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      if (!sentForApproval(e)) setErr(errorText(e));
     }
   }
 

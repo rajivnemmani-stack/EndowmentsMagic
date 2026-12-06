@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { errorText, formatNumber, itemNames, QueuedOffline, send, todayIST, useDraft, useI18n, whatsappText } from "@/modules/platform/client";
+import { errorText, formatNumber, itemNames, QueuedOffline, send, sentForApproval, todayIST, useDraft, useI18n, whatsappText } from "@/modules/platform/client";
 import { useSession } from "@/modules/identity/client";
 import type { PoDTO } from "../types";
 import { PO_STATUS, PoDoc, fmtDate, poText, rupees } from "./docs";
@@ -85,7 +85,8 @@ function PoDetail({ ctx, po, onChanged }: { ctx: Ctx; po: PoDTO; onChanged: () =
       await onChanged();
       if (action === "delete") go("orders");
     } catch (e) {
-      setErr(e instanceof QueuedOffline ? e.message : errorText(e));
+      if (sentForApproval(e)) await onChanged();
+      else setErr(e instanceof QueuedOffline ? e.message : errorText(e));
     }
   }
   function sendWhatsapp() {
@@ -175,6 +176,11 @@ function PoEditor({ ctx, po, onDone, onCancel }: { ctx: Ctx; po?: PoDTO; onDone:
         await onDone(id);
       }
     } catch (e2) {
+      if (sentForApproval(e2) && po) {
+        clear();
+        await onDone(po.id);
+        return;
+      }
       setErr(e2 instanceof QueuedOffline ? "No internet — saved on this computer; it will be sent when the connection is back." : errorText(e2));
     } finally {
       setBusy(false);

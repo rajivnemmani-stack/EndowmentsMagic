@@ -1,0 +1,69 @@
+"use client";
+import Link from "next/link";
+import { useCallback, useRef, useState } from "react";
+import { useApprovalSummary } from "@/modules/approvals/client";
+import { useSession } from "@/modules/identity/client";
+import { useI18n } from "@/modules/platform/client";
+import { useDismiss } from "./useDismiss";
+
+/**
+ * The bell: for the Executive Officer, requests waiting for approval; for everyone, decisions on
+ * their own requests they haven't seen. The red number is "needs your attention".
+ */
+export function ApprovalBell() {
+  const { t } = useI18n();
+  const { me, can } = useSession();
+  const s = useApprovalSummary(!!me);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(ref, open, close);
+  if (!me) return null;
+  const decider = can("approvals.decide");
+  const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
+  return (
+    <div className="relative" ref={ref}>
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open} data-testid="ap-bell"
+        aria-label={`${t("apBell")}${attention ? ` (${attention})` : ""}`} title={t("apBell")}
+        className="relative rounded-full p-1.5 hover:bg-white/15">
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+          <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+          <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+        </svg>
+        {attention > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white" data-testid="ap-badge">
+            {attention > 99 ? "99+" : attention}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 top-9 z-50 w-96 overflow-hidden rounded-md border border-neutral-200 bg-white text-sm text-neutral-800 shadow-lg">
+          {decider && (
+            <div className="border-b border-neutral-100 px-3 py-2 font-semibold">
+              {s?.toDecide ? `${s.toDecide} request${s.toDecide === 1 ? "" : "s"} waiting for your approval` : "Nothing waiting for your approval"}
+            </div>
+          )}
+          {!decider && (
+            <div className="border-b border-neutral-100 px-3 py-2">
+              <b>{t("apMine")}</b>: {s?.waiting ?? 0} waiting{s?.decided ? `, ${s.decided} decided (new)` : ""}
+            </div>
+          )}
+          {s?.latest.map((l) => (
+            <Link key={l.id} role="menuitem" href={`/approvals?box=${decider ? "todo" : "mine"}&open=${l.id}`} onClick={close}
+              className="block border-b border-neutral-50 px-3 py-2 hover:bg-orange-50">
+              <span className="block truncate">{l.title}</span>
+              <span className="block text-xs text-neutral-500">
+                #{l.id} · {l.requestedByName} · {new Date(l.requestedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+                {me.entities.length > 1 && <> · {l.entityName}</>}
+                {!decider && <> · {t(`st_${l.status}`)}</>}
+              </span>
+            </Link>
+          ))}
+          <Link role="menuitem" href="/approvals" onClick={close} className="block bg-neutral-50 px-3 py-2 text-center font-semibold text-brand hover:bg-orange-50">
+            {t("navApprovals")} →
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+}

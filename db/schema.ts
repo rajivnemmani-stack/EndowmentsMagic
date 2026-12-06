@@ -10,3 +10,5 @@ export * from "@/modules/platform/schema";
 export * from "@/modules/pricing/schema";
 export * from "@/modules/procurement/schema";
 export * from "@/modules/sales/schema";
+export * from "@/modules/approvals/schema";
+export * from "@/modules/payments/schema";

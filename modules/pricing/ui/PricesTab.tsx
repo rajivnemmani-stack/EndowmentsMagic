@@ -1,6 +1,6 @@
 "use client";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { AuditLine, errorText, isDay, QueuedOffline, send, todayIST, useI18n } from "@/modules/platform/client";
+import { AuditLine, errorText, isDay, QueuedOffline, send, sentForApproval, todayIST, useI18n } from "@/modules/platform/client";
 import { useSession } from "@/modules/identity/client";
 import type { ItemDTO, Masters } from "@/modules/catalog/client";
 
@@ -57,7 +57,7 @@ export function PricesTab({ data }: { data: Masters }) {
       await send(`/api/prices/${r.id}`, "DELETE", undefined, "Withdraw price change");
       await load();
     } catch (e) {
-      setErr(errorText(e));
+      if (!sentForApproval(e)) setErr(errorText(e));
     }
   }
 
@@ -198,7 +198,7 @@ function ChangePrices({ products, byItem, name, onDone }: {
       await send("/api/prices", "POST", { effectiveFrom: from, note: note.trim() || null, prices: filled.map((p) => ({ itemId: p.id, price: Number(vals[p.id]) })) }, "Change prices");
       await onDone(true);
     } catch (e) {
-      if (e instanceof QueuedOffline) await onDone(false);
+      if (e instanceof QueuedOffline || sentForApproval(e)) await onDone(false);
       else setErr(errorText(e));
     } finally {
       setBusy(false);

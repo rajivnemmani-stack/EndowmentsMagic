@@ -24,6 +24,7 @@ export const CHART: ChartRow[] = [
   { code: "1202", name: "Stock: packing materials", nameLocal: "ప్యాకింగ్ సామగ్రి నిల్వ", type: "asset", group: "Stock", key: "stock_packing" },
   { code: "1301", name: "Advances to vendors", nameLocal: "సరఫరాదారులకు అడ్వాన్సులు", type: "asset", group: "Advances & deposits" },
   { code: "1302", name: "Deposits", nameLocal: "డిపాజిట్లు", type: "asset", group: "Advances & deposits" },
+  { code: "1401", name: "Sundry debtors (clients)", nameLocal: "ఖాతాదారుల నుండి రావలసినవి", type: "asset", group: "Receivables", key: "debtors" },
   // liabilities
   { code: "2101", name: "Sundry creditors (vendors)", nameLocal: "సరఫరాదారులకు బాకీ", type: "liability", group: "Payables", key: "creditors" },
   { code: "2201", name: "TDS payable", nameLocal: "TDS చెల్లించవలసినది", type: "liability", group: "Payables" },

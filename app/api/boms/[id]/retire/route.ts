@@ -1,8 +1,6 @@
 import { guarded } from "@/modules/identity";
 import { idParam } from "@/modules/platform";
-import { retire } from "@/modules/bom";
+import { CONTROLLED, controlled } from "../../../_approvals";
 
 /** POST — stop using the active recipe (kept as an old version). */
-export const POST = guarded("bom.edit", async (_req, me, ctx: RouteContext<"/api/boms/[id]/retire">) => {
-  await retire(me, idParam((await ctx.params).id));
-});
+export const POST = guarded("bom.edit", async (req, me, ctx: RouteContext<"/api/boms/[id]/retire">) => controlled(req, me, CONTROLLED.bomRetire, { id: idParam((await ctx.params).id) }));

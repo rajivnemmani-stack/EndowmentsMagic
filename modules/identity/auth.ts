@@ -121,6 +121,13 @@ async function pocActor(): Promise<Actor | null> {
   return rows[0] ? resolveActor(rows[0].u, false) : null;
 }
 
+/** The same person working in another of their entities (e.g. approving a request made there). */
+export function actorIn(a: Actor, orgId: number): Actor {
+  const e = a.entities.find((x) => x.id === orgId);
+  if (!e) throw new ApiError(403, "forbidden", "You don't have access to that entity");
+  return { ...a, orgId, role: { ...a.role, name: e.role }, permissions: new Set(e.permissions) };
+}
+
 /** Switch the active entity (must be one the user can access). */
 export async function setEntity(a: Actor, orgId: number): Promise<void> {
   if (!a.entities.some((e) => e.id === orgId)) throw new ApiError(403, "forbidden", "You don't have access to that entity");

@@ -2,16 +2,16 @@ import "server-only";
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "@/modules/platform";
 import { hashPassword } from "./password";
-import { ALL_PERMISSIONS, SEED_USERS, SYSTEM_ROLES } from "./permissions";
+import { ADMIN_PERMISSIONS, SEED_USERS, SYSTEM_ROLES } from "./permissions";
 import { roles, userAccess, users } from "./schema";
 
 /**
  * Built-in roles for an entity. Roles added in later releases appear for old entities too, and the
- * Administrator always holds every permission (including new ones). Idempotent.
+ * Administrator always holds every permission (including new ones) except final approval. Idempotent.
  */
 export async function ensureSystemRoles(db: Executor, orgId: number): Promise<void> {
   await db.insert(roles).values(SYSTEM_ROLES.map((r) => ({ ...r, orgId, isSystem: true }))).onConflictDoNothing();
-  await db.update(roles).set({ permissions: ALL_PERMISSIONS }).where(and(eq(roles.orgId, orgId), eq(roles.code, "admin")));
+  await db.update(roles).set({ permissions: ADMIN_PERMISSIONS }).where(and(eq(roles.orgId, orgId), eq(roles.code, "admin")));
 }
 
 /** Demo / test logins (usernames are global), with access to this entity. Never used in production. */

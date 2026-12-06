@@ -78,6 +78,20 @@
       "when": 1796438343921,
       "tag": "0010_lot_unit_cost",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796578728540,
+      "tag": "0011_approvals",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796579646619,
+      "tag": "0012_clients_payments",
+      "breakpoints": true
     }
   ]
 }

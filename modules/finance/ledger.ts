@@ -20,6 +20,7 @@ export interface PostLine {
   debit?: number;
   credit?: number;
   supplierId?: number | null;
+  clientId?: number | null;
   note?: string | null;
 }
 interface PostInput {
@@ -62,7 +63,7 @@ export async function post(tx: Tx, a: Who, input: PostInput, opts: { ignoreLock?
       const c = r2(l.credit ?? 0);
       if (d < 0 || c < 0) throw new ApiError(422, "negative", "Amounts must be positive");
       // a line with both sides nets to one side
-      return { acc, debit: d > c ? r2(d - c) : 0, credit: c > d ? r2(c - d) : 0, supplierId: l.supplierId ?? null, note: l.note ?? null };
+      return { acc, debit: d > c ? r2(d - c) : 0, credit: c > d ? r2(c - d) : 0, supplierId: l.supplierId ?? null, clientId: l.clientId ?? null, note: l.note ?? null };
     })
     .filter((l) => l.debit > 0 || l.credit > 0);
   const dr = r2(lines.reduce((s, l) => s + l.debit, 0));
@@ -86,7 +87,7 @@ export async function post(tx: Tx, a: Who, input: PostInput, opts: { ignoreLock?
       createdBy: a.username,
     })
     .returning();
-  await tx.insert(voucherLines).values(lines.map((l) => ({ voucherId: v.id, accountId: l.acc.id, debit: String(l.debit), credit: String(l.credit), supplierId: l.supplierId, note: l.note })));
+  await tx.insert(voucherLines).values(lines.map((l) => ({ voucherId: v.id, accountId: l.acc.id, debit: String(l.debit), credit: String(l.credit), supplierId: l.supplierId, clientId: l.clientId, note: l.note })));
   return { id: v.id, voucherNo };
 }
 
@@ -109,7 +110,7 @@ export async function reverse(tx: Tx, a: Who, voucherId: number, reason: string,
       source: v.source,
       sourceRef: v.sourceRef,
       partyName: v.partyName,
-      lines: lines.map((l) => ({ accountId: l.accountId, debit: Number(l.credit), credit: Number(l.debit), supplierId: l.supplierId, note: l.note })),
+      lines: lines.map((l) => ({ accountId: l.accountId, debit: Number(l.credit), credit: Number(l.debit), supplierId: l.supplierId, clientId: l.clientId, note: l.note })),
     },
     { ignoreLock: opts.ignoreLock },
   );

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { emailText, formatQty, itemNames, useI18n, whatsappText } from "@/modules/platform/client";
+import { emailText, errorText, formatQty, itemNames, send, sentForApproval, useI18n, whatsappText } from "@/modules/platform/client";
 import { computeTotals, isPeriod, nextPeriod } from "../totals";
 import type { ItemDTO } from "@/modules/catalog/client";
 import type { LineDTO, SheetBundle, SheetDTO } from "../types";
@@ -281,6 +281,19 @@ function Projection() {
     }
   }
 
+  /** A submitted month needs a correction: back to draft once the Executive Officer approves. */
+  async function requestReopen() {
+    if (!bundle) return;
+    const reason = window.prompt("What needs correcting in this submitted month? (needed for approval)");
+    if (!reason?.trim()) return;
+    try {
+      const { sheet } = await send<{ sheet: SheetDTO }>(`/api/sheets/${bundle.sheet.id}/reopen`, "POST", { reason }, `Reopen projection ${period}`);
+      setBundle((b) => (b ? { ...b, sheet } : b));
+    } catch (e) {
+      if (!sentForApproval(e)) setToast({ id: Date.now(), text: errorText(e) });
+    }
+  }
+
   /** Plain-text copy of the sheet for WhatsApp / email. */
   const shareText = () => {
     const monthName = new Date(`${period}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
@@ -349,8 +362,14 @@ function Projection() {
       </div>
 
       {readOnly && bundle.sheet.submittedAt && (
-        <div className="border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-900">
-          {t("submittedOn", { date: new Date(bundle.sheet.submittedAt).toLocaleString(lang === "te" ? "te-IN" : "en-IN") })}
+        <div className="flex items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-900">
+          <span className="flex-1">{t("submittedOn", { date: new Date(bundle.sheet.submittedAt).toLocaleString(lang === "te" ? "te-IN" : "en-IN") })}</span>
+          {can("projections.edit") && (
+            <button type="button" onClick={() => void requestReopen()} data-testid="request-reopen"
+              className="rounded border border-emerald-300 bg-white px-3 py-1 text-xs font-semibold hover:bg-emerald-100">
+              Request correction
+            </button>
+          )}
         </div>
       )}
 

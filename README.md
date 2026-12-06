@@ -15,11 +15,11 @@ No database setup is needed in development. An embedded Postgres (PGlite) is cre
 
 | User | Password | Role: what they can do |
 | --- | --- | --- |
-| `admin` | `admin123` | Administrator: everything, including users, entities and settings |
-| `officer` | `test1234` | Executive Officer: all modules and reports, approves, closes the books |
-| `accountant` | `test1234` | Accountant: money entries, books, statements, all reports (read-only elsewhere) |
-| `clerk` | `test1234` | Data entry: daily sales, projections, stock, receipts |
-| `auditor` | `test1234` | Viewer: read-only everything, including the books |
+| `admin` | `admin123` | Administrator: users, user groups and module access, entities, settings. Their master / correction changes go to the EO for approval |
+| `officer` | `test1234` | Executive Officer: **final approval authority**; all modules and reports; own changes take effect at once |
+| `accountant` | `test1234` | Accountant: money entries, books, payments (dues), clients, statements, all reports |
+| `clerk` | `test1234` | Data entry: daily sales, projections, stock, receipts; can *request* master changes and reopening a day |
+| `auditor` | `test1234` | Viewer: read-only everything, including the books and the approval history |
 
 **Demo data:** the two demo temples already have about 6 months of history, covering sales, purchases, donations, kitchen use, bank deposits, salaries and vendor payments. To fill a new entity, call `POST /api/admin/demo-history {"orgId": N}` (development only).
 
@@ -35,8 +35,29 @@ The menu is grouped the way the work is done. Each person sees only what their r
 | **Stock ▾** | Stock & batches · Recipes (BOM) | Stock by product or batch/expiry; production (uses materials by recipe), issue, adjust, write off expired. Recipes with versions and wastage %. |
 | **Purchases ▾** | What to buy · Purchase orders · Material receipts · Vendors | Buying plan from projection × recipe − stock; POs on WhatsApp; receipts from vendors or donors. |
 | **Accounts ▾** | Cash & bank · Day book · Statements · Chart of accounts | Double-entry books (see below). |
+| **Payments ▾** | To receive (Received) · To pay (Paid) · Clients | Dues by due date with **due life** (term, days left / late, aging 1–30 / 31–60 / 61–90 / 90+), part or full payments straight into the books, WhatsApp reminders to clients. |
 | **Reports** | | Monthly / quarterly / yearly tables with CSV and print. |
-| **Setup ▾** | Products · Selling prices · Raw materials · Packing materials · Units · Storage places · Vendors · Users & roles · Temples / entities · Settings | Master data, people and access, temple branding. |
+| **Approvals** | Waiting for me · My requests · All requests | Change requests with what changes (now → proposed), why, and the approval flow; the 🔔 bell shows what needs attention. |
+| **Setup ▾** | Products · Selling prices · Raw materials · Packing materials · Units · Storage places · Vendors · Clients · Users & roles · Access by module · Temples / entities · Settings | Master data, people and access, temple branding. |
+
+## Approvals: the Executive Officer is the final authority
+
+- **Controlled changes:** every add / change / delete in master data (products, materials, units, categories, storage, vendors, clients, prices, recipes, chart of accounts), and every change to something already final: reopening a closed day or a submitted month, cancelling / changing a sent purchase order, cancelling a posted entry, unlocking closed books, cancelling a due or moving its due date.
+- **Anyone else's change becomes a request** ("Sent to the Executive Officer for approval"); nothing changes until the EO approves. Reopening and cancelling ask for a reason.
+- **The EO** sees the number on the 🔔 bell, opens **Approvals → Waiting for me**, sees the record *now → proposed* (changes highlighted), the reason, the approval flow and earlier requests for the same record, and presses **Approve** (applied at once) or **Reject** (with a note).
+- **The requester** sees the decision on their bell and under **My requests**; they can withdraw a waiting request.
+- **Safeguards:** nobody approves their own request; one open request per record; if the record changed after the request, approval fails instead of overwriting. The EO's own changes take effect at once and are still recorded. Nothing is ever deleted from the history.
+
+## Payments: dues to pay and to receive
+
+- **To receive:** pick a client (Clients tab), say what it's for and which income it is, the amount, bill date and due date (suggested from the client's usual days to pay). It is added to the client's account in the books.
+- **To pay:** pick a vendor; either an expense (electricity, repairs…) or "goods already received" (the material receipt already put it in the books, so it is only tracked).
+- **Due life** shows the term, how many days are left or how late it is, and the aging bucket; the tiles show total, overdue and due in the next 7 days.
+- **Record a payment** (part or full) from / into cash or bank: it posts the payment / receipt voucher and updates the balance. Cancelling a due (only if nothing was paid) or moving its due date needs the EO's approval.
+
+## Access by module (Setup → Access by module)
+
+Roles are the **user groups**. The Administrator sets, for each module and each group, **No access / View only / Full access**, or ticks several groups and applies one module setting to all of them. Fine-grained switches stay under *Roles / user groups* (shown as "Custom" in the grid).
 
 ## Accounts: how it works
 
@@ -95,11 +116,12 @@ Business modules live in `modules/<name>/` and talk only through their public en
 | Path | What |
 | --- | --- |
 | `modules/platform` | Kernel: DB, tenancy, validation, errors, uploads, i18n, event contract |
-| `modules/identity` · `parties` · `catalog` · `pricing` · `bom` | Users and roles · vendors · items and units · prices · recipes |
+| `modules/identity` · `approvals` | Users, user groups, module access · maker → EO approval workflow |
+| `modules/parties` · `catalog` · `pricing` · `bom` | Vendors and clients · items and units · prices · recipes |
 | `modules/inventory` · `planning` · `sales` · `procurement` | Stock · projections · daily sales · buying |
-| `modules/finance` | Books: ledger, posting rules (listen to events), statements |
+| `modules/finance` · `payments` | Books: ledger, posting rules (listen to events), statements · dues to pay / receive |
 | `modules/insights` · `shell` · `onboarding` | Dashboard and reports · header and menu · start-up and new temples |
-| `app/` | Pages and API routes (composition root); `app/api/_ports.ts` wires ports |
+| `app/` | Pages and API routes (composition root); `app/api/_ports.ts` wires ports; `app/api/_approvals.ts` lists the controlled changes |
 | `db/schema.ts`, `db/migrations/*` | Drizzle (the schema file collects each module's `schema.ts`) |
 
 ## Tests

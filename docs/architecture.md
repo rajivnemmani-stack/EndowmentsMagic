@@ -9,19 +9,21 @@ The app is a **modular monolith**: one deployable Next.js app split into busines
 | Module | Owns | May use |
 | --- | --- | --- |
 | `platform` | Kernel: DB connection, tenancy (organizations), document numbers, exactly-once keys, validation, errors, HTTP helpers, uploads, rate limit, i18n, offline outbox, domain-event **contract** | — |
-| `identity` | Users, roles, permissions, sessions, sign-in, route guard | platform |
-| `parties` | Vendors | platform, identity |
+| `identity` | Users, roles (user groups), permissions and module-wise access, sessions, sign-in, route guard | platform |
+| `approvals` | Maker–checker workflow: change requests, approval flow (audit trail), notifications | platform, identity |
+| `parties` | Vendors, clients | platform, identity |
 | `catalog` | Items, units, categories, storage places, presets, item-name matching | platform, identity, parties |
 | `pricing` | Selling prices with effective dates | platform, identity, catalog |
 | `bom` | Recipes (versioned), material maths | platform, identity, catalog |
 | `capture` | Printed forms, photo reading (browser), AI fallback | platform, catalog |
 | `finance` | Chart of accounts, vouchers, period lock, statements, **posting rules** | platform, identity, parties |
 | `events` | The event bus (which modules listen) | platform, finance |
+| `payments` | Dues to pay / to receive, due dates and due life, part / full settlement | platform, identity, parties, finance |
 | `inventory` | Batches (with cost and expiry), stock ledger, FEFO, production | platform, identity, catalog, bom, events |
 | `planning` | Monthly projections | platform, identity, catalog, pricing, capture |
 | `sales` | Daily sales sheets | platform, identity, catalog, pricing, inventory, events, capture |
 | `procurement` | Buying plan, purchase orders, material receipts, donors | platform, identity, catalog, parties, bom, planning, inventory, events, capture |
-| `shell` | Header, grouped main menu, page frame | platform, identity |
+| `shell` | Header, grouped main menu, notification bell, page frame | platform, identity, approvals |
 | `insights` | Dashboard and reports (read-only) | all business modules |
 | `onboarding` | Start-up, new entities, copying a setup, demo data, entity settings | all |
 
@@ -54,6 +56,38 @@ The app is a **modular monolith**: one deployable Next.js app split into busines
      server).
 
    The build never opens the database.
+
+## Approval workflow (maker → Executive Officer)
+
+Every **master change** (items, units, categories, storage places, vendors, clients, selling prices,
+recipe activation / retirement / deletion, chart of accounts) and every **change to something already
+final** (reopening a closed sales day or a submitted month, cancelling / closing a sent purchase order or
+changing it, cancelling a posted entry, unlocking closed books, cancelling a due or moving its due date)
+goes through `approvals`:
+
+- The business modules know nothing about it. `app/api/_approvals.ts` lists each controlled change as an
+  *action*: how to describe it (before → after, in words) and how to apply it **through the owning
+  module's own function**, so one writer per table and all business rules still hold.
+- A maker's change becomes a pending request (202 + toast); nothing changes until the final authority
+  (`approvals.decide`, the Executive Officer) approves it. Reject needs a note. Nobody decides their own
+  request; one open request per record; the maker can withdraw.
+- The EO's own changes take effect at once and are recorded as approved (complete audit trail).
+- On approval the record is described again: if someone changed it meanwhile, the request fails
+  ("changed in between") instead of overwriting. If the change's own rules refuse it now, the request
+  fails with that reason and the maker is told.
+- Drafts and new transactions (saving a draft, closing a day, posting a receipt, recording a due or a
+  payment) are not controlled: they don't change anything final.
+- The bell polls `/api/approvals/summary` once a minute (only while the window is visible) and at once
+  after a change is sent or decided. User administration (users, roles, entities, settings) stays with
+  the Administrator, who in turn cannot approve business changes (segregation of duties).
+
+## Payments (dues)
+
+A due is a bill to pay (vendor) or an amount to receive (client) with a bill date and a due date.
+Recording it posts to the vendor / client sub-ledger (Sundry creditors / Sundry debtors); a vendor bill
+for goods already received is tracked without a second entry. Each part or full payment is a payment /
+receipt voucher in the same transaction, and the due row is locked while it is settled. "Due life" is the
+term, days left or late, and the aging bucket (`payments/due-life.ts`, unit-tested).
 
 ## Security baseline
 

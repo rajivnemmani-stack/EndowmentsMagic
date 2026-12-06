@@ -171,6 +171,11 @@ export async function saveDraft(me: Actor, bomId: number, input: z.infer<typeof 
   return (await toDTOs([await loadBom(me.orgId, bomId)], runsOf))[0];
 }
 
+/** One version, with its lines. */
+export async function getBom(me: Actor, bomId: number, runsOf: RecipeRuns): Promise<BomDTO> {
+  return (await toDTOs([await loadBom(me.orgId, bomId)], runsOf))[0];
+}
+
 /** Make a draft the product's recipe; the previous active version is archived (kept for history). */
 export async function activate(me: Actor, bomId: number): Promise<void> {
   const bom = await loadBom(me.orgId, bomId);

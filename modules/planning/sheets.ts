@@ -152,6 +152,19 @@ export async function submitSheet(who: Who, sheetId: number): Promise<SheetDTO> 
   return toSheetDTO(updated);
 }
 
+/** A submitted month back to draft, so it can be corrected (an approved change request). */
+export async function reopenSheet(who: Who, sheetId: number): Promise<SheetDTO> {
+  const { sheet } = await getSheetById(who.orgId, sheetId);
+  if (sheet.status !== "submitted") return toSheetDTO(sheet);
+  const db = await getDb();
+  const [updated] = await db
+    .update(projectionSheets)
+    .set({ status: "draft", submittedAt: null, submittedBy: null, updatedAt: sql`now()` })
+    .where(eq(projectionSheets.id, sheetId))
+    .returning();
+  return toSheetDTO(updated);
+}
+
 export async function setSourceImage(sheetId: number, filePath: string | null) {
   const db = await getDb();
   await db

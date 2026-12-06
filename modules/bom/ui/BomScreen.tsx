@@ -3,7 +3,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type ItemDTO, useMasters } from "@/modules/catalog/client";
 import { perUnit, requirement } from "../bom-math";
-import { errorText, formatNumber, itemNames, send, useI18n } from "@/modules/platform/client";
+import { errorText, formatNumber, itemNames, send, sentForApproval, useI18n } from "@/modules/platform/client";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 import type { BomDTO, BomLineDTO, BomSummaryDTO } from "../types";
 
@@ -129,7 +129,7 @@ function BomEditor({ product, items, onChanged }: { product: ItemDTO; items: Ite
       await onChanged();
       setMsg({ ok: true, text: `Recipe v${b.version} is no longer used. ${product.name} has no active recipe now.` });
     } catch (e) {
-      setMsg({ ok: false, text: errorText(e) });
+      setMsg(sentForApproval(e) ? { ok: true, text: e.message } : { ok: false, text: errorText(e) });
     }
   }
   async function removeBom(b: BomDTO) {
@@ -140,7 +140,7 @@ function BomEditor({ product, items, onChanged }: { product: ItemDTO; items: Ite
       await onChanged();
       setMsg({ ok: true, text: `Recipe v${b.version} deleted.` });
     } catch (e) {
-      setMsg({ ok: false, text: errorText(e) });
+      setMsg(sentForApproval(e) ? { ok: true, text: e.message } : { ok: false, text: errorText(e) });
     }
   }
 
@@ -383,7 +383,9 @@ function DraftEditor({ bom, product, items, onSaved, onError }: {
         await onSaved(bom.id, `Recipe v${bom.version} is now active.`);
       } else await onSaved(bom.id, "Draft saved.");
     } catch (e) {
-      onError(errorText(e));
+      // the draft is saved; it becomes the recipe once the Executive Officer approves
+      if (sentForApproval(e)) await onSaved(bom.id, e.message);
+      else onError(errorText(e));
     } finally {
       setBusy(false);
     }

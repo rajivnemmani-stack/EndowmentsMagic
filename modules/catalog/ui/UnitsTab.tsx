@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { useI18n } from "@/modules/platform/client";
+import { errorText, sentForApproval, useI18n } from "@/modules/platform/client";
 import type { UnitDTO } from "../types";
 import { api, type Masters } from "./useMasters";
 
@@ -31,7 +31,8 @@ export function UnitsTab({ data, setData, readOnly }: { data: Masters; setData: 
       });
       return true;
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      if (sentForApproval(e)) return true;
+      setErr(errorText(e));
       return false;
     }
   }

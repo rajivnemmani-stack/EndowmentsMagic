@@ -2,12 +2,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiRejected, AuditLine, type EntityDTO, errorText, QueuedOffline, send } from "@/modules/platform/client";
 import { PERMISSIONS } from "../permissions";
+import { AccessMatrix } from "./AccessMatrix";
 import { RequirePermission, useSession } from "./session";
 import type { RoleDTO, UserDTO } from "../types";
 import { useRouter, useSearchParams } from "next/navigation";
 
-type Tab = "users" | "roles" | "entities";
-const TAB_KEYS: Tab[] = ["users", "roles", "entities"];
+type Tab = "users" | "roles" | "access" | "entities";
+const TAB_KEYS: Tab[] = ["users", "roles", "access", "entities"];
 
 export function UsersScreen() {
   return (
@@ -44,10 +45,10 @@ function Users() {
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-neutral-50">
       <div className="flex items-end gap-1 border-b border-neutral-200 bg-white px-4 pt-2" role="tablist">
-        {(showEntities ? (["users", "roles", "entities"] as const) : (["users", "roles"] as const)).map((k) => (
+        {(showEntities ? (["users", "roles", "access", "entities"] as const) : (["users", "roles", "access"] as const)).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`-mb-px rounded-t border px-4 py-2 text-sm ${tab === k ? "border-neutral-200 border-b-white bg-white font-semibold" : "border-transparent text-neutral-600"}`}>
-            {k === "users" ? `Users${users ? ` (${users.length})` : ""}` : k === "roles" ? `Roles (${roles.length})` : `Temples / entities (${me?.entities.length ?? 0})`}
+            {k === "users" ? `Users${users ? ` (${users.length})` : ""}` : k === "roles" ? `Roles / user groups (${roles.length})` : k === "access" ? "Access by module" : `Temples / entities (${me?.entities.length ?? 0})`}
           </button>
         ))}
       </div>
@@ -61,6 +62,8 @@ function Users() {
       {users && tab !== "entities" &&
         (tab === "users" ? (
           <UsersTab users={users} roles={roles} onChange={load} />
+        ) : tab === "access" ? (
+          <AccessMatrix roles={roles} onSaved={(r) => setRoles(r)} />
         ) : (
           <RolesTab roles={roles} onChange={(r) => setRoles(r)} reload={load} />
         ))}

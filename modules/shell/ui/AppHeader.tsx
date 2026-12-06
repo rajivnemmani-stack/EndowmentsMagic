@@ -4,6 +4,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useRef, useState } from "react";
 import { useSession } from "@/modules/identity/client";
 import { useI18n, type OrgDTO } from "@/modules/platform/client";
+import { ApprovalBell } from "./ApprovalBell";
 import { visibleMenu, type MenuGroup } from "./menu";
 import { useDismiss } from "./useDismiss";
 
@@ -43,6 +44,7 @@ export function AppHeader({ title, org: override, preview = false }: { title?: s
             {langName(lang === "en" ? localLanguage : "en")}
           </button>
         )}
+        {!preview && <ApprovalBell />}
         {!preview && <UserMenu />}
       </div>
     </header>

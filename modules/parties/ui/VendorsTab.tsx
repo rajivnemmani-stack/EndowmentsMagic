@@ -1,5 +1,5 @@
 "use client";
-import { AuditLine, errorText, send } from "@/modules/platform/client";
+import { AuditLine, errorText, send, sentForApproval } from "@/modules/platform/client";
 import { useState } from "react";
 import { useSession } from "@/modules/identity/client";
 import type { SupplierDTO } from "../types";
@@ -81,7 +81,8 @@ function VendorForm({ vendor, readOnly, onClose, onSaved }: { vendor?: SupplierD
       else await send("/api/suppliers", "POST", f, `Add vendor ${f.name}`);
       await onSaved();
     } catch (e2) {
-      setErr(errorText(e2));
+      if (sentForApproval(e2)) await onSaved();
+      else setErr(errorText(e2));
     }
   }
   const field = "w-full rounded border border-neutral-300 px-2 py-1.5 text-sm disabled:bg-neutral-50";

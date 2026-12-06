@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, date, index, integer, numeric, pgEnum, pgTable, serial, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { organizations } from "@/modules/platform/schema";
-import { suppliers } from "@/modules/parties/schema";
+import { clients, suppliers } from "@/modules/parties/schema";
 
 // ---------------------------------------------------------------------------------------------
 // Accounts: double-entry books per entity (see docs/finance-accounts.md)
@@ -91,6 +91,8 @@ export const voucherLines = pgTable(
     credit: numeric("credit", { precision: 14, scale: 2 }).notNull().default("0"),
     /** vendor sub-ledger (on the Sundry creditors account) */
     supplierId: integer("supplier_id").references(() => suppliers.id),
+    /** client sub-ledger (on the Sundry debtors account) */
+    clientId: integer("client_id").references(() => clients.id),
     note: text("note"),
   },
   (t) => [

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ItemDTO, useMasters } from "@/modules/catalog/client";
-import { addDays, emailText, errorText, formatNumber, isDay, itemNames, QueuedOffline, scoped, send, todayIST, useI18n, whatsappText } from "@/modules/platform/client";
+import { addDays, emailText, errorText, formatNumber, isDay, itemNames, QueuedOffline, scoped, send, sentForApproval, todayIST, useI18n, whatsappText } from "@/modules/platform/client";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 import type { SalesDayDTO, SalesDaySummaryDTO, SalesShortageDTO } from "../types";
 import { ReadSalesSheet, importKey, type SalesImport } from "./ReadSalesSheet";
@@ -271,12 +271,13 @@ function Sheet({ day, products, orgName, onChanged, onRead }: { day: SalesDayDTO
     }
   }
   async function reopen() {
-    if (!window.confirm("Reopen this day? The stock it took out goes back into inventory until you close it again.")) return;
+    const reason = window.prompt("Reopen this closed day? The stock it took out goes back into inventory until it is closed again.\n\nWhat needs correcting? (needed for approval)");
+    if (!reason?.trim()) return;
     try {
-      await send(`/api/sales/${day.saleDate}/reopen`, "POST", {}, `Reopen day ${day.saleDate}`);
+      await send(`/api/sales/${day.saleDate}/reopen`, "POST", { reason }, `Reopen day ${day.saleDate}`);
       await onChanged();
     } catch (e) {
-      setMsg({ ok: false, text: errorText(e) });
+      setMsg({ ok: !!sentForApproval(e), text: errorText(e) });
     }
   }
 

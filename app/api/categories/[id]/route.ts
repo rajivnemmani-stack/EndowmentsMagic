@@ -1,14 +1,13 @@
 import { body, idParam } from "@/modules/platform";
 import { guarded } from "@/modules/identity";
-import { CategoryInput, deleteCategory, updateCategory } from "@/modules/catalog";
+import { CategoryInput } from "@/modules/catalog";
+import { CONTROLLED, controlled } from "../../_approvals";
 
 type Ctx = RouteContext<"/api/categories/[id]">;
 
-export const PUT = guarded("masters.edit", async (req, me, ctx: Ctx) => ({
-  category: await updateCategory(me, idParam((await ctx.params).id), await body(req, CategoryInput)),
-}));
+export const PUT = guarded("masters.edit", async (req, me, ctx: Ctx) =>
+  controlled(req, me, CONTROLLED.categoryUpdate, { id: idParam((await ctx.params).id), input: await body(req, CategoryInput) }),
+);
 
-/** Removing a category only un-categorises its items (no history is lost); still admin-only. */
-export const DELETE = guarded("masters.delete", async (_req, me, ctx: Ctx) => {
-  await deleteCategory(me, idParam((await ctx.params).id));
-});
+/** Removing a category only un-categorises its items (no history is lost). */
+export const DELETE = guarded("masters.delete", async (req, me, ctx: Ctx) => controlled(req, me, CONTROLLED.categoryDelete, { id: idParam((await ctx.params).id) }));

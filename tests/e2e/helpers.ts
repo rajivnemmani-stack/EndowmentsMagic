@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 
 /** A fresh month per test run so leftover data never interferes. */
 export function freshPeriod(): string {
@@ -90,4 +90,14 @@ export async function photographFilledForm(
     clip: { x: Math.max(0, box.x - 60), y: Math.max(0, box.y - 40), width: box.width + 120, height: box.height + 80 },
     scale: "device",
   });
+}
+
+/**
+ * Test as a seeded user (POC mode only). Changes made by the Executive Officer take effect at once;
+ * anyone else's master changes wait for approval.
+ */
+export async function actAs(ctx: Page | APIRequestContext, username: "admin" | "officer" | "clerk" | "accountant" | "auditor") {
+  const request = "request" in ctx ? ctx.request : ctx;
+  const res = await request.post("/api/auth/switch", { data: { username } });
+  if (!res.ok()) throw new Error(`switch to ${username}: ${res.status()}`);
 }

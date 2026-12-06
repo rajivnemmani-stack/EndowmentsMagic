@@ -1,0 +1,3 @@
+/** payments: client-safe public API (UI, pure helpers). */
+export { dueLife, dueLifeText } from "./due-life";
+export { PaymentsScreen } from "./ui/PaymentsScreen";

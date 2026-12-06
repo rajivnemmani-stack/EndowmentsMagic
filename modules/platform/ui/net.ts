@@ -8,6 +8,7 @@
  *  key, so the server applies each action exactly once.
  *
  *  - 2xx       → done, removed from the outbox
+ *  - 202 + pending → the change was sent for approval: removed, SentForApproval thrown (and announced)
  *  - 4xx       → a real "no" (validation, permission): removed, error shown to the user
  *  - network / 5xx → kept; retried automatically
  */
@@ -50,6 +51,29 @@ export class ApiRejected extends Error {
   ) {
     super(message);
   }
+}
+
+/**
+ * Not an error: the change was accepted as a request and waits for the final authority. Screens
+ * treat it as "done for now" (close the form, reload); a toast tells the user what happened.
+ */
+export class SentForApproval extends Error {
+  constructor(
+    message: string,
+    public requestId: number,
+  ) {
+    super(message);
+  }
+}
+/** window event fired when a change was sent for approval (toast + bell refresh) */
+export const APPROVAL_EVENT = "tp-approval";
+
+function pendingOf(json: unknown): SentForApproval | null {
+  const j = json as { pending?: unknown; requestId?: unknown; message?: unknown } | null;
+  if (!j || j.pending !== true || typeof j.requestId !== "number") return null;
+  const e = new SentForApproval(typeof j.message === "string" ? j.message : "Sent for approval", j.requestId);
+  window.dispatchEvent(new CustomEvent(APPROVAL_EVENT, { detail: e.message }));
+  return e;
 }
 
 const KEY = "tp.outbox";
@@ -104,9 +128,11 @@ export async function send<T>(url: string, method: string, body: unknown, label:
     try {
       const r = await attempt<T>(entry);
       remove(entry.key);
+      const pending = pendingOf(r);
+      if (pending) throw pending;
       return r;
     } catch (e) {
-      if (e instanceof ApiRejected) {
+      if (e instanceof ApiRejected || e instanceof SentForApproval) {
         remove(entry.key);
         throw e;
       }
@@ -125,7 +151,7 @@ export function flushOutbox(): Promise<number> {
     let sent = 0;
     for (const e of outbox()) {
       try {
-        await attempt(e);
+        pendingOf(await attempt(e));
         remove(e.key);
         sent++;
       } catch (err) {
@@ -157,3 +183,6 @@ export function subscribeOutbox(cb: () => void) {
 
 /** Message for any error from send(). */
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** True when send() "failed" only because the change now waits for approval (already announced). */
+export const sentForApproval = (e: unknown): e is SentForApproval => e instanceof SentForApproval;

@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 const DEPS: Record<string, string[]> = {
   platform: [],
   identity: ["platform"],
+  approvals: ["platform", "identity"],
   parties: ["platform", "identity"],
   catalog: ["platform", "identity", "parties"],
   pricing: ["platform", "identity", "catalog"],
@@ -18,11 +19,12 @@ const DEPS: Record<string, string[]> = {
   capture: ["platform", "catalog"],
   finance: ["platform", "identity", "parties"],
   events: ["platform", "finance"],
+  payments: ["platform", "identity", "parties", "finance"],
   inventory: ["platform", "identity", "catalog", "bom", "events"],
   planning: ["platform", "identity", "catalog", "pricing", "capture"],
   sales: ["platform", "identity", "catalog", "pricing", "inventory", "events", "capture"],
   procurement: ["platform", "identity", "catalog", "parties", "bom", "planning", "inventory", "events", "capture"],
-  shell: ["platform", "identity"],
+  shell: ["platform", "identity", "approvals"],
   insights: ["platform", "identity", "catalog", "pricing", "bom", "inventory", "planning", "sales", "procurement", "parties", "finance", "shell"],
   onboarding: ["platform", "identity", "parties", "catalog", "pricing", "bom", "finance", "inventory", "planning", "sales", "procurement", "shell"],
 };

@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { freshPeriod } from "@/tests/e2e/helpers";
+import { actAs, freshPeriod } from "@/tests/e2e/helpers";
 
 test("item master: add, edit, reorder, deactivate — flows into projections and the printed form", async ({ page }) => {
+  await actAs(page, "officer");
   const name = `Pongal ${Date.now() % 100000}`;
   await page.goto("/masters/finished-goods");
   await expect(page.getByTestId("items-table")).toContainText("Laddu");
@@ -67,6 +68,7 @@ test("an item used in a projection cannot be deleted, only deactivated", async (
 });
 
 test("units: add a unit; decimals switch cannot be turned off once decimals are recorded", async ({ page, request }) => {
+  await actAs(page, "officer");
   const code = `bx${Date.now() % 10000}`;
   await page.goto("/masters/units");
   const add = page.getByTestId("unit-new");

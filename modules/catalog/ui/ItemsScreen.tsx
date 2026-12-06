@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { AuditLine, errorText, itemNames, useI18n } from "@/modules/platform/client";
+import { AuditLine, errorText, itemNames, sentForApproval, useI18n } from "@/modules/platform/client";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 import type { CategoryDTO, ItemDTO, ItemType, StorageDTO, UnitDTO } from "../types";
 import type { SupplierDTO } from "@/modules/parties/client";
@@ -129,11 +129,14 @@ function ItemsTab({ data, setData, itemType, noun, readOnly }: { data: Masters; 
     const to = ids.indexOf(other.id);
     [ids[at], ids[to]] = [ids[to], ids[at]];
     const order = new Map(ids.map((x, k) => [x, k]));
+    const before = data.items;
     setData((d) => d && { ...d, items: d.items.map((i) => (order.has(i.id) ? { ...i, sortOrder: order.get(i.id)! } : i)).sort((a, b) => a.sortOrder - b.sortOrder) });
     try {
       await api("/api/items/reorder", "POST", { ids }, "Reorder items");
     } catch (e) {
-      setMsg(errorText(e));
+      // sent for approval: show the order in force until it is approved
+      if (sentForApproval(e)) setData((d) => d && { ...d, items: before });
+      else setMsg(errorText(e));
     }
   }
 
@@ -319,7 +322,8 @@ function ItemForm(props: {
         : await api<{ item: ItemDTO }>("/api/items", "POST", payload, `Add ${f.name}`);
       props.onSaved(saved, !item);
     } catch (e2) {
-      setErr(errorText(e2));
+      if (sentForApproval(e2)) props.onClose();
+      else setErr(errorText(e2));
     } finally {
       setBusy(false);
     }
@@ -331,7 +335,8 @@ function ItemForm(props: {
       await api(`/api/items/${item.id}`, "DELETE", undefined, `Delete ${item.name}`);
       props.onRemoved(item.id);
     } catch (e) {
-      setErr(errorText(e));
+      if (sentForApproval(e)) props.onClose();
+      else setErr(errorText(e));
     }
   }
 

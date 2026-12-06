@@ -22,6 +22,8 @@ export const PERMISSIONS = [
   { code: "purchases.view", module: "Purchases", en: "View suppliers, purchase plan, orders and receipts", te: "సరఫరాదారులు, కొనుగోలు ప్రణాళిక, ఆర్డర్లు చూడటం" },
   { code: "purchases.edit", module: "Purchases", en: "Manage suppliers, create / send / cancel purchase orders", te: "సరఫరాదారులు, కొనుగోలు ఆర్డర్లు తయారు / పంపడం" },
   { code: "purchases.receive", module: "Purchases", en: "Receive goods against orders (adds stock)", te: "ఆర్డర్ ప్రకారం సరుకు స్వీకరణ (నిల్వ పెరుగుతుంది)" },
+  { code: "payments.view", module: "Payments", en: "See dues to pay and to receive, clients and their due dates", te: "చెల్లించవలసిన / రావలసిన బాకీలు, ఖాతాదారులు చూడటం" },
+  { code: "payments.edit", module: "Payments", en: "Record bills, payments made and money received; manage clients", te: "బిల్లులు, చెల్లింపులు, వసూళ్లు నమోదు; ఖాతాదారుల నిర్వహణ" },
   { code: "reports.view", module: "Reports", en: "View and export reports (only for modules the role can see)", te: "నివేదికలు చూడటం, ఎగుమతి" },
   { code: "dashboard.view", module: "Reports", en: "EO dashboard: metrics and charts across all entities the user can access", te: "EO డాష్‌బోర్డ్: అన్ని సంస్థల గణాంకాలు" },
   { code: "entities.manage", module: "Administration", en: "Create entities (temples / units) and give people access to them", te: "సంస్థలను సృష్టించడం, ప్రాప్యత ఇవ్వడం" },
@@ -30,34 +32,41 @@ export const PERMISSIONS = [
   { code: "accounts.close", module: "Accounts", en: "Lock / unlock periods and edit the chart of accounts", te: "కాలాన్ని లాక్ చేయడం, ఖాతాల జాబితా మార్పు" },
   { code: "settings.edit", module: "Administration", en: "Organization settings & branding", te: "సంస్థ సెట్టింగ్‌లు, బ్రాండింగ్" },
   { code: "users.manage", module: "Administration", en: "Manage users and roles", te: "వినియోగదారులు, పాత్రల నిర్వహణ" },
+  { code: "approvals.decide", module: "Approvals", en: "Final authority: approve or reject change requests", te: "తుది అధికారం: మార్పు అభ్యర్థనల ఆమోదం / తిరస్కరణ" },
+  { code: "approvals.view", module: "Approvals", en: "See every change request and its approval history (audit)", te: "అన్ని మార్పు అభ్యర్థనలు, ఆమోద చరిత్ర చూడటం" },
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number]["code"];
-export const ALL_PERMISSIONS: Permission[] = PERMISSIONS.map((p) => p.code);
+const ALL_PERMISSIONS: Permission[] = PERMISSIONS.map((p) => p.code);
 export const isPermission = (s: string): s is Permission => (ALL_PERMISSIONS as string[]).includes(s);
+/**
+ * The Administrator runs the system but does not approve business changes (segregation of duties):
+ * final approval belongs to the Executive Officer.
+ */
+export const ADMIN_PERMISSIONS: Permission[] = ALL_PERMISSIONS.filter((p) => p !== "approvals.decide");
 
 /** Built-in roles every organization starts with (editable, except the admin role's permissions). */
 export const SYSTEM_ROLES: { code: string; name: string; description: string; permissions: Permission[] }[] = [
-  { code: "admin", name: "Administrator", description: "Full access, including users, roles and settings", permissions: ALL_PERMISSIONS },
+  { code: "admin", name: "Administrator", description: "Runs the system: users, roles, settings; master and transaction changes go to the Executive Officer for approval", permissions: ADMIN_PERMISSIONS },
   {
     code: "eo",
     name: "Executive Officer",
-    description: "Owns the monthly projection: enters, reviews and submits; maintains items",
-    permissions: ["projections.view", "projections.edit", "projections.submit", "dashboard.view", "masters.view", "masters.edit", "prices.edit", "bom.view", "bom.edit", "inventory.view", "inventory.move", "inventory.adjust", "reports.view", "sales.view", "sales.edit", "sales.close", "purchases.view", "purchases.edit", "purchases.receive", "accounts.view", "accounts.post", "accounts.close"],
+    description: "Final authority: approves every master change and every change to a submitted transaction; own changes take effect at once",
+    permissions: ["approvals.decide", "approvals.view", "projections.view", "projections.edit", "projections.submit", "dashboard.view", "masters.view", "masters.edit", "prices.edit", "bom.view", "bom.edit", "inventory.view", "inventory.move", "inventory.adjust", "reports.view", "sales.view", "sales.edit", "sales.close", "purchases.view", "purchases.edit", "purchases.receive", "accounts.view", "accounts.post", "accounts.close", "payments.view", "payments.edit"],
   },
   {
     code: "clerk",
     name: "Data Entry Clerk",
-    description: "Types in sheets and daily sales, records stock and goods received; cannot submit, close days, order or change master data",
-    permissions: ["projections.view", "projections.edit", "masters.view", "bom.view", "inventory.view", "inventory.move", "sales.view", "sales.edit", "purchases.view", "purchases.receive"],
+    description: "Types in sheets and daily sales, records stock and goods received; master changes and corrections are sent to the Executive Officer for approval",
+    permissions: ["projections.view", "projections.edit", "masters.view", "masters.edit", "bom.view", "inventory.view", "inventory.move", "sales.view", "sales.edit", "sales.reopen", "purchases.view", "purchases.receive"],
   },
   {
     code: "accountant",
     name: "Accountant",
     description: "Keeps the books: records money received and paid, bank deposits and adjustments; sees all reports",
-    permissions: ["accounts.view", "accounts.post", "reports.view", "dashboard.view", "sales.view", "purchases.view", "inventory.view", "masters.view"],
+    permissions: ["accounts.view", "accounts.post", "accounts.close", "payments.view", "payments.edit", "reports.view", "dashboard.view", "sales.view", "purchases.view", "inventory.view", "masters.view"],
   },
-  { code: "viewer", name: "Auditor / Viewer", description: "Read-only access", permissions: ["projections.view", "masters.view", "bom.view", "inventory.view", "reports.view", "sales.view", "purchases.view", "dashboard.view", "accounts.view"] },
+  { code: "viewer", name: "Auditor / Viewer", description: "Read-only access", permissions: ["approvals.view", "payments.view", "projections.view", "masters.view", "bom.view", "inventory.view", "reports.view", "sales.view", "purchases.view", "dashboard.view", "accounts.view"] },
 ];
 
 /** Seeded test accounts (POC). Passwords are printed in the README; change them before any real use. */
@@ -68,3 +77,32 @@ export const SEED_USERS = [
   { username: "clerk", displayName: "Data Entry Clerk", role: "clerk", password: "test1234" },
   { username: "auditor", displayName: "Auditor", role: "viewer", password: "test1234" },
 ];
+
+// ---------------- module-wise access (user groups = roles) ----------------
+
+/** The modules, in menu order of the permission list. */
+export const MODULES: string[] = [...new Set(PERMISSIONS.map((p) => p.module))];
+/** none = no access; view = only the module's "see" permissions; full = everything in it; custom = some mix */
+export type AccessLevel = "none" | "view" | "full" | "custom";
+const inModule = (m: string) => PERMISSIONS.filter((p) => p.module === m).map((p) => p.code as string);
+const isView = (code: string) => code.endsWith(".view");
+/** modules that have a read-only level */
+export const hasViewLevel = (m: string) => inModule(m).some(isView);
+
+export function moduleLevel(perms: Iterable<string>, m: string): AccessLevel {
+  const have = new Set(perms);
+  const codes = inModule(m);
+  const held = codes.filter((c) => have.has(c));
+  if (!held.length) return "none";
+  if (held.length === codes.length) return "full";
+  const views = codes.filter(isView);
+  return views.length && held.length === views.length && held.every(isView) ? "view" : "custom";
+}
+
+/** The role's permissions with one module set to a level (other modules untouched). */
+export function withModuleLevel(perms: Iterable<string>, m: string, level: Exclude<AccessLevel, "custom">): string[] {
+  const codes = inModule(m);
+  const keep = [...perms].filter((c) => !codes.includes(c));
+  const add = level === "full" ? codes : level === "view" ? codes.filter(isView) : [];
+  return [...keep, ...add];
+}

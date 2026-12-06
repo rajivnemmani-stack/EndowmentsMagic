@@ -18,6 +18,12 @@ const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: "receipts", label: msg("3 · Material receipts"), hint: msg("Record what arrived — from vendors or donors") },
   { key: "vendors", label: msg("Vendors"), hint: msg("Vendor list") },
 ];
+/** A business that buys goods to sell (no production): no projection-based plan, plain wording. */
+const TRADE_TABS: { key: Tab; label: string; hint: string }[] = [
+  { key: "receipts", label: msg("Stock bought"), hint: msg("Goods you bought, at the price you paid") },
+  { key: "orders", label: msg("Purchase orders"), hint: msg("Send orders to vendors on WhatsApp") },
+  { key: "vendors", label: msg("Vendors"), hint: msg("Vendor list") },
+];
 
 export function PurchasesScreen() {
   return (
@@ -34,6 +40,8 @@ export interface Ctx {
   toast: (t: string) => void;
   go: (tab: Tab, extra?: Record<string, string>) => void;
   itemsById: Map<number, ItemDTO>;
+  /** the business buys finished goods to resell instead of making them */
+  trade: boolean;
 }
 
 function Purchases() {
@@ -41,7 +49,10 @@ function Purchases() {
   const { tr } = useI18n();
   const router = useRouter();
   const sp = useSearchParams();
-  const tab = (TABS.find((t) => t.key === sp.get("tab"))?.key ?? "plan") as Tab;
+  const { me } = useSession();
+  const trade = !!me && !me.tenant.modules.includes("production");
+  const tabs = trade ? TRADE_TABS : TABS;
+  const tab = (tabs.find((t) => t.key === sp.get("tab"))?.key ?? tabs[0].key) as Tab;
   const [toastText, setToast] = useState<string | null>(null);
   useEffect(() => {
     if (!toastText) return;
@@ -54,7 +65,7 @@ function Purchases() {
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-neutral-50">
       <div className="flex flex-wrap items-end gap-1 border-b border-neutral-200 bg-white px-4 pt-2" role="tablist">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} title={tr(t.hint)} onClick={() => go(t.key)} data-testid={`pur-tab-${t.key}`}
             className={`-mb-px rounded-t border px-4 py-2 text-sm ${tab === t.key ? "border-neutral-200 border-b-white bg-white font-semibold" : "border-transparent text-neutral-600"} ${t.key === "vendors" ? "ml-auto" : ""}`}>
             {tr(t.label)}
@@ -66,7 +77,7 @@ function Purchases() {
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">
           {(() => {
-            const ctx: Ctx = { data, reload, toast: setToast, go, itemsById };
+            const ctx: Ctx = { data, reload, toast: setToast, go, itemsById, trade };
             if (tab === "plan") return <PlanTab ctx={ctx} />;
             if (tab === "orders") return <OrdersTab ctx={ctx} openId={Number(sp.get("po")) || null} />;
             if (tab === "receipts") return <ReceiptsTab ctx={ctx} openId={Number(sp.get("mr")) || null} receivePo={Number(sp.get("receive")) || null} />;

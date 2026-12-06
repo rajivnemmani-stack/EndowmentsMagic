@@ -51,6 +51,9 @@ export const purchases: Dictionary = {
   "No open orders. Use “What to buy” to make them in one click.": "పెండింగ్ ఆర్డర్లు లేవు. “ఏమి కొనాలి” ద్వారా ఒక్క క్లిక్‌తో తయారు చేయండి.",
   "No orders. Use “What to buy” to make them in one click.": "ఆర్డర్లు లేవు. “ఏమి కొనాలి” ద్వారా ఒక్క క్లిక్‌తో తయారు చేయండి.",
   "{n} items": "{n} వస్తువులు",
+  "1 item": "1 వస్తువు",
+  "Purchase receipt": "కొనుగోలు రసీదు",
+  "Received by": "అందుకున్నవారు",
   "{got}/{n} received": "{got}/{n} వచ్చాయి",
   "Pick an order on the left.": "ఎడమ వైపు ఒక ఆర్డర్‌ను ఎంచుకోండి.",
   "Not sent yet": "ఇంకా పంపలేదు",
@@ -201,4 +204,11 @@ export const purchases: Dictionary = {
   "PAN looks wrong (e.g. ABCDE1234F)": "PAN తప్పుగా ఉంది (ఉదా. ABCDE1234F)",
   "The date can't be in the future": "తేదీ భవిష్యత్తులో ఉండకూడదు",
   "Use YYYY-MM-DD": "YYYY-MM-DD రూపంలో రాయండి",
+  // a trading business (buys goods to sell)
+  "Stock bought": "కొన్న సరుకు",
+  "Goods you bought, at the price you paid": "మీరు కొన్న సరుకు, మీరు చెల్లించిన ధరతో",
+  "Purchase orders": "కొనుగోలు ఆర్డర్లు",
+  "📦 Add stock bought": "📦 కొన్న సరుకు నమోదు",
+  "Nothing bought in the last 4 months.": "గత 4 నెలల్లో ఏమీ కొనలేదు.",
+  "How did the stock come in?": "సరుకు ఎలా వచ్చింది?",
 };

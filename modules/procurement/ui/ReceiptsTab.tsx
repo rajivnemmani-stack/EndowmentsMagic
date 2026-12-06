@@ -11,7 +11,7 @@ type Mode = null | "po" | "vendor" | "donor";
 
 /** Material receipts: list + "record what arrived" (against an order, direct from a vendor, or a donation). */
 export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: number | null; receivePo: number | null }) {
-  const { data, go } = ctx;
+  const { data, go, trade } = ctx;
   const { can } = useSession();
   const { tr, locale } = useI18n();
   const { data: got, reload: load } = useJson<{ receipts: GrnDTO[] }>(`/api/purchases/receipts?from=${addDays(todayIST(), -120)}`);
@@ -34,13 +34,13 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
       <section className="flex w-[28rem] shrink-0 flex-col border-r border-neutral-200 bg-white">
         <div className="border-b border-neutral-200 p-3">
           {can("purchases.receive") && (
-            <button type="button" onClick={() => { setCreating(true); setMode(null); go("receipts"); }} className="w-full rounded-md bg-brand px-4 py-2.5 text-base font-semibold text-white" data-testid="mr-new">
-              {tr("📦 Record material received")}
+            <button type="button" onClick={() => { setCreating(true); setMode(trade ? "vendor" : null); go("receipts"); }} className="w-full rounded-md bg-brand px-4 py-2.5 text-base font-semibold text-white" data-testid="mr-new">
+              {trade ? tr("📦 Add stock bought") : tr("📦 Record material received")}
             </button>
           )}
         </div>
         <ul className="min-h-0 flex-1 overflow-auto" data-testid="mr-list">
-          {list?.length === 0 && <li className="p-8 text-center text-sm text-neutral-500">{tr("No material receipts in the last 4 months.")}</li>}
+          {list?.length === 0 && <li className="p-8 text-center text-sm text-neutral-500">{trade ? tr("Nothing bought in the last 4 months.") : tr("No material receipts in the last 4 months.")}</li>}
           {list?.map((g) => {
             const total = g.lines.reduce((s, l) => s + l.qty * (l.rate ?? 0), 0);
             return (
@@ -53,7 +53,7 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
                   </div>
                   <div className="mt-0.5 flex justify-between text-xs text-neutral-500">
                     <span className="font-mono">{g.grnNo} · {formatDay(g.receivedOn, locale)}</span>
-                    <span>{tr("{n} items", { n: g.lines.length })}{total ? ` · ${rupees(total)}` : ""}</span>
+                    <span>{g.lines.length === 1 ? tr("1 item") : tr("{n} items", { n: g.lines.length })}{total ? ` · ${rupees(total)}` : ""}</span>
                   </div>
                 </button>
               </li>
@@ -64,7 +64,7 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
       <div className="min-w-0 flex-1 overflow-auto">
         {creating ? (
           mode === null ? (
-            <ChooseMode onPick={setMode} />
+            <ChooseMode onPick={setMode} trade={trade} />
           ) : (
             <ReceiptForm key={mode + (receivePo ?? "")} ctx={ctx} mode={mode} receivePo={receivePo} onBack={() => setMode(null)} onSaved={saved} />
           )
@@ -78,13 +78,13 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
   );
 }
 
-function ChooseMode({ onPick }: { onPick: (m: Mode) => void }) {
+function ChooseMode({ onPick, trade }: { onPick: (m: Mode) => void; trade: boolean }) {
   const { tr } = useI18n();
   const card = "flex flex-col items-start gap-1 rounded-xl border-2 border-neutral-200 bg-white p-5 text-left hover:border-brand hover:bg-orange-50";
   return (
     <div className="mx-auto max-w-3xl p-8">
-      <h2 className="mb-4 text-xl font-semibold">{tr("Where did the material come from?")}</h2>
-      <div className="grid gap-4 sm:grid-cols-3">
+      <h2 className="mb-4 text-xl font-semibold">{trade ? tr("How did the stock come in?") : tr("Where did the material come from?")}</h2>
+      <div className={`grid gap-4 ${trade ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
         <button type="button" onClick={() => onPick("po")} className={card} data-testid="mr-mode-po">
           <span className="text-3xl">🧾</span><span className="text-lg font-semibold">{tr("We ordered it")}</span>
           <span className="text-sm text-neutral-600">{tr("Delivery against a purchase order. Everything is filled in for you.")}</span>
@@ -93,10 +93,12 @@ function ChooseMode({ onPick }: { onPick: (m: Mode) => void }) {
           <span className="text-3xl">🚚</span><span className="text-lg font-semibold">{tr("Bought — no order")}</span>
           <span className="text-sm text-neutral-600">{tr("A vendor delivered without a purchase order.")}</span>
         </button>
-        <button type="button" onClick={() => onPick("donor")} className={card} data-testid="mr-mode-donor">
-          <span className="text-3xl">🙏</span><span className="text-lg font-semibold">{tr("Donation")}</span>
-          <span className="text-sm text-neutral-600">{tr("Given by a devotee or donor. Prints a thank-you receipt.")}</span>
-        </button>
+        {!trade && (
+          <button type="button" onClick={() => onPick("donor")} className={card} data-testid="mr-mode-donor">
+            <span className="text-3xl">🙏</span><span className="text-lg font-semibold">{tr("Donation")}</span>
+            <span className="text-sm text-neutral-600">{tr("Given by a devotee or donor. Prints a thank-you receipt.")}</span>
+          </button>
+        )}
       </div>
     </div>
   );
@@ -157,7 +159,8 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
     };
   }, [mode, receivePo, fillFromPo]);
 
-  const pickable = data.items.filter((i) => i.active && (mode === "donor" ? true : i.itemType !== "finished_good") && !f.lines.some((l) => l.itemId === i.id));
+  // a temple buys materials and makes its products; a trader buys the products themselves
+  const pickable = data.items.filter((i) => i.active && (mode === "donor" || ctx.trade ? true : i.itemType !== "finished_good") && !f.lines.some((l) => l.itemId === i.id));
   const add = (id: number) => {
     const it = itemsById.get(id)!;
     setF({ ...f, lines: [...f.lines, { key: `n${id}`, itemId: id, qty: "", rate: mode === "vendor" && it.purchasePrice != null ? String(it.purchasePrice) : "", expiryDate: "" }] });
@@ -216,7 +219,7 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
     <form onSubmit={save} className="max-w-4xl space-y-4 p-6" data-testid={`mr-form-${mode}`}>
       <div className="flex items-center gap-3">
         <button type="button" onClick={onBack} className="text-sm text-neutral-500 hover:underline">{tr("← back")}</button>
-        <h2 className="text-lg font-semibold">{mode === "po" ? tr("Goods arrived against an order") : mode === "vendor" ? tr("Bought from a vendor (no order)") : tr("Donation received")}</h2>
+        <h2 className="text-lg font-semibold">{mode === "po" ? tr("Goods arrived against an order") : mode === "vendor" ? (ctx.trade ? tr("Stock bought") : tr("Bought from a vendor (no order)")) : tr("Donation received")}</h2>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">

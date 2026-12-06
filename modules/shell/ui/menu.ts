@@ -61,6 +61,7 @@ const MENU: MenuGroup[] = [
     label: "navGroupPayments",
     paths: ["/payments"],
     links: [
+      { href: "/payments?tab=dashboard", label: "navPayDashboard", perm: "payments.view" },
       { href: "/payments?tab=receive", label: "navToReceive", perm: "payments.view" },
       { href: "/payments?tab=pay", label: "navToPay", perm: "payments.view" },
       { href: "/payments?tab=clients", label: "navClients", perm: "payments.view" },

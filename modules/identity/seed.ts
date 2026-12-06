@@ -7,7 +7,7 @@ import { roles, userAccess, users } from "./schema";
 
 /**
  * Built-in roles for an entity. Roles added in later releases appear for old entities too, and the
- * Administrator always holds every permission (including new ones) except final approval. Idempotent.
+ * Administrator always holds every permission (including new ones and final approval). Idempotent.
  */
 export async function ensureSystemRoles(db: Executor, orgId: number): Promise<void> {
   await db.insert(roles).values(SYSTEM_ROLES.map((r) => ({ ...r, orgId, isSystem: true }))).onConflictDoNothing();

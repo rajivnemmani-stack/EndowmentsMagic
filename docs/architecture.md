@@ -71,15 +71,17 @@ goes through `approvals`:
 - A maker's change becomes a pending request (202 + toast); nothing changes until the final authority
   (`approvals.decide`, the Executive Officer) approves it. Reject needs a note. Nobody decides their own
   request; one open request per record; the maker can withdraw.
-- The EO's own changes take effect at once and are recorded as approved (complete audit trail).
+- The EO's and the Administrator's (super user) own changes take effect at once and are recorded as
+  approved (complete audit trail).
 - On approval the record is described again: if someone changed it meanwhile, the request fails
   ("changed in between") instead of overwriting. If the change's own rules refuse it now, the request
   fails with that reason and the maker is told.
 - Drafts and new transactions (saving a draft, closing a day, posting a receipt, recording a due or a
   payment) are not controlled: they don't change anything final.
 - The bell polls `/api/approvals/summary` once a minute (only while the window is visible) and at once
-  after a change is sent or decided. User administration (users, roles, entities, settings) stays with
-  the Administrator, who in turn cannot approve business changes (segregation of duties).
+  after a change is sent or decided. User administration (users, roles, module access, entities,
+  settings) belongs to the Administrator and is not part of the workflow. The Administrator is the super
+  user and holds every permission, including final approval.
 
 ## Payments (dues)
 

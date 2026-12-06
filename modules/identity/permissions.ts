@@ -39,15 +39,12 @@ export const PERMISSIONS = [
 export type Permission = (typeof PERMISSIONS)[number]["code"];
 const ALL_PERMISSIONS: Permission[] = PERMISSIONS.map((p) => p.code);
 export const isPermission = (s: string): s is Permission => (ALL_PERMISSIONS as string[]).includes(s);
-/**
- * The Administrator runs the system but does not approve business changes (segregation of duties):
- * final approval belongs to the Executive Officer.
- */
-export const ADMIN_PERMISSIONS: Permission[] = ALL_PERMISSIONS.filter((p) => p !== "approvals.decide");
+/** The Administrator is the super user: every permission, including final approval. */
+export const ADMIN_PERMISSIONS: Permission[] = ALL_PERMISSIONS;
 
 /** Built-in roles every organization starts with (editable, except the admin role's permissions). */
 export const SYSTEM_ROLES: { code: string; name: string; description: string; permissions: Permission[] }[] = [
-  { code: "admin", name: "Administrator", description: "Runs the system: users, roles, settings; master and transaction changes go to the Executive Officer for approval", permissions: ADMIN_PERMISSIONS },
+  { code: "admin", name: "Administrator", description: "Super user: everything, including users, access and final approval; own changes take effect at once", permissions: ADMIN_PERMISSIONS },
   {
     code: "eo",
     name: "Executive Officer",

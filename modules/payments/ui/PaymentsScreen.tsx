@@ -6,8 +6,9 @@ import { ClientsTab, type ClientDTO } from "@/modules/parties/client";
 import { addDays, AuditLine, errorText, formatRupees, QueuedOffline, send, sentForApproval, todayIST, whatsappText } from "@/modules/platform/client";
 import { AGE_BUCKETS, dueLife, dueLifeText, type AgeBucket } from "../due-life";
 import type { DueDirection, DueDTO, DueStatus } from "../types";
+import { PaymentsDashboard } from "./PaymentsDashboard";
 
-type Tab = DueDirection | "clients";
+type Tab = "dashboard" | DueDirection | "clients";
 interface Bundle {
   dues: DueDTO[];
   parties: { id: number; name: string; phone: string | null; active: boolean; creditDays: number }[];
@@ -45,19 +46,19 @@ const fmt = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-
 export function PaymentsScreen() {
   const sp = useSearchParams();
   const router = useRouter();
-  const tab: Tab = (["pay", "receive", "clients"] as const).find((t) => t === sp.get("tab")) ?? "receive";
+  const tab: Tab = (["dashboard", "pay", "receive", "clients"] as const).find((t) => t === sp.get("tab")) ?? "dashboard";
   const go = (t: Tab) => router.replace(`/payments?tab=${t}`);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div role="tablist" className="flex gap-1 border-b border-neutral-200 bg-white px-4 pt-2 text-sm">
-        {([["receive", "To receive (Received)"], ["pay", "To pay (Paid)"], ["clients", "Clients"]] as const).map(([k, label]) => (
+        {([["dashboard", "Dashboard"], ["receive", "To receive (Received)"], ["pay", "To pay (Paid)"], ["clients", "Clients"]] as const).map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => go(k)} data-testid={`pay-tab-${k}`}
             className={`rounded-t-md border-b-2 px-4 py-2 ${tab === k ? "border-brand font-semibold text-brand" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}>
             {label}
           </button>
         ))}
       </div>
-      {tab === "clients" ? <Clients /> : <Dues key={tab} direction={tab} />}
+      {tab === "dashboard" ? <PaymentsDashboard /> : tab === "clients" ? <Clients /> : <Dues key={`${tab}${sp.get("q") ?? ""}${sp.get("filter") ?? ""}`} direction={tab} initialQ={sp.get("q") ?? ""} initialFilter={sp.get("filter")} />}
     </div>
   );
 }
@@ -76,15 +77,15 @@ function Clients() {
   return <div className="min-h-0 flex-1"><ClientsTab clients={clients} reload={reload} /></div>;
 }
 
-function Dues({ direction }: { direction: DueDirection }) {
+function Dues({ direction, initialQ, initialFilter }: { direction: DueDirection; initialQ: string; initialFilter: string | null }) {
   const w = WORDS[direction];
   const { can } = useSession();
   const edit = can("payments.edit");
   const today = todayIST();
   const [data, setData] = useState<Bundle | null>(null);
   const [err, setErr] = useState("");
-  const [filter, setFilter] = useState<Filter>("open");
-  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<Filter>((["open", "overdue", "settled", "cancelled", "all"] as const).find((f) => f === initialFilter) ?? "open");
+  const [q, setQ] = useState(initialQ);
   const [open, setOpen] = useState<number | "new" | null>(null);
 
   const reload = useCallback(async () => {

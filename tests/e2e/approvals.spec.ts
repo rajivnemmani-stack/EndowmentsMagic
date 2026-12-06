@@ -63,6 +63,12 @@ test("rules: rejection needs a note, nobody approves their own change, the EO's 
   expect(own.status()).toBe(200);
   const all = await (await eo.get("/api/approvals?box=all&status=approved")).json();
   expect(all.requests[0].title).toBe(`New unit: ${code}e`);
+
+  // the Administrator is a super user: own changes apply at once too
+  const admin = await playwright.request.newContext({ baseURL });
+  await actAs(admin, "admin");
+  expect((await admin.post("/api/units", { data: { ...unit, code: `${code}a` } })).status()).toBe(200);
+  await admin.dispose();
   await clerk.dispose();
   await eo.dispose();
 });

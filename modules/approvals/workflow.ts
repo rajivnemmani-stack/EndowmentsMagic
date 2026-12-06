@@ -15,7 +15,7 @@ import type { ApprovalDTO, ApprovalOperation, ApprovalStatus, ApprovalSummaryDTO
  *    describes each controlled change as an Action: how to describe it and how to apply it, using
  *    the owning module's own functions — so every table keeps one writer and every rule still runs.
  *  - Maker: the change is stored as a pending request (payload + "before" picture); nothing changes.
- *  - Final authority (`approvals.decide`, the Executive Officer): approves → the change is applied
+ *  - Final authority (`approvals.decide`: the Executive Officer, and the Administrator as super user): approves → the change is applied
  *    in the request's entity; rejects → nothing changes. Nobody decides their own request.
  *  - The authority's own changes take effect at once and are recorded as approved (full audit).
  *  - On approval the record is described again; if it changed since the request, the request fails

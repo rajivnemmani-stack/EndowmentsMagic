@@ -29,6 +29,14 @@ test("payments: a client's bill is tracked by due date, received in part, and it
   await expect(detail.getByTestId("due-balance")).toHaveText("₹6,000.00");
   await expect(detail).toContainText("Received so far");
   await expect(page.getByTestId("dues-table")).toContainText("Part paid");
+
+  // the dashboard shows the client with its outstanding balance, and links back to its dues
+  await page.getByTestId("pay-tab-dashboard").click();
+  const row = page.getByTestId("dash-parties-receive").getByRole("row", { name: new RegExp(client) });
+  await expect(row).toContainText("₹6,000.00");
+  await expect(page.getByTestId("dash-receive")).toBeVisible();
+  await row.getByRole("link", { name: client }).click();
+  await expect(page.getByTestId("dues-table").locator("tbody tr")).toHaveCount(1);
 });
 
 test("access by module: the admin gives a user group view-only access to a module", async ({ page }) => {

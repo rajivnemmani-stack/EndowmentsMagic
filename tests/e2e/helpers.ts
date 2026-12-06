@@ -96,7 +96,7 @@ export async function photographFilledForm(
  * Test as a seeded user (POC mode only). Changes made by the Executive Officer take effect at once;
  * anyone else's master changes wait for approval.
  */
-export async function actAs(ctx: Page | APIRequestContext, username: "admin" | "officer" | "clerk" | "accountant" | "auditor") {
+export async function actAs(ctx: Page | APIRequestContext, username: "admin" | "officer" | "clerk" | "accountant" | "auditor" | "trader") {
   const request = "request" in ctx ? ctx.request : ctx;
   const res = await request.post("/api/auth/switch", { data: { username } });
   if (!res.ok()) throw new Error(`switch to ${username}: ${res.status()}`);

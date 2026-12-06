@@ -43,6 +43,10 @@ async function connect(): Promise<Conn> {
     await run();
     return { db: db as unknown as Db, migrate: run, journalMtime: journalMtime() };
   }
+  // hosts wipe the server's disk on every deploy: production must use a real database, unless told
+  // otherwise on purpose (a single machine with a kept disk)
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_EMBEDDED_DB !== "true")
+    throw new Error("DATABASE_URL is not set. Production needs a real Postgres (set ALLOW_EMBEDDED_DB=true only on a machine whose disk is kept).");
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
   const { migrate } = await import("drizzle-orm/pglite/migrator");

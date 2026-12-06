@@ -1,0 +1,328 @@
+import "server-only";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { createBill, customerStatement, getBill, ratesForClient, recordResellerSale, tradeSummary } from "@/modules/billing";
+import { billMessage } from "@/modules/billing/client";
+import { listItems } from "@/modules/catalog";
+import { matchItem } from "@/modules/catalog/client";
+import { listAccounts } from "@/modules/finance";
+import { actorFor, type Actor, usersByPhone, usersWithPhone } from "@/modules/identity";
+import { stockOverview } from "@/modules/inventory";
+import { queueMessage, setInboundOutcome } from "@/modules/messaging";
+import { findClientByPhone, listClients } from "@/modules/parties";
+import { creditScores, receiveFromCustomer, setPromise } from "@/modules/payments";
+import { ApiError, getDb, getOrg } from "@/modules/platform";
+import { organizations, tenants } from "@/modules/platform/schema";
+import { formatRupees, todayIST } from "@/modules/platform/client";
+import { assistantDrafts } from "./schema";
+import { bestName, type ItemLine, parseCustomer, parseOwner } from "./parse";
+
+/**
+ * What happens to a WhatsApp message that reaches the business number.
+ *
+ *  From the owner or staff (their phone is on their user): commands. Anything that changes
+ *  stock, bills or money becomes a draft that is read back to them and only saved after YES,
+ *  with exactly the permissions they have on screen.
+ *  From a customer: promises ("Ok anna tuesday") pause reminders until that day, STOP switches
+ *  them off, "sent on gpay" is passed to the owner to confirm, auto-replies are ignored.
+ *  From a reseller: "sold 5 doz rosewater to Lakshmi Stores, Guntur @90" is noted.
+ *  Everything else is forwarded to the owner, never guessed.
+ */
+
+/** "Tue 8 Dec" */
+const nice = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+
+const HELP = [
+  "I can do these. Write like you always do:",
+  "",
+  "Bill (customer on the first line):",
+  "Ramesh",
+  "10 doz Rosewater 84*10=840",
+  "5 doz Gangajal",
+  "",
+  "Money received: received 2000 from Ramesh",
+  "All of it: received payment from Ramesh",
+  "A day they told you: Ramesh will pay tuesday",
+  "Who owes: dues   or   Ramesh dues",
+  "Stock: stock",
+  "Sales and profit: today   or   profit",
+  "",
+  "I read it back first. Reply YES to save, NO to drop it.",
+].join("\n");
+
+type BillDraft = { kind: "bill"; clientId: number; billDate: string; lines: { itemId: number; qty: number; rate: number | null }[] };
+type PaymentDraft = { kind: "payment"; clientId: number; amount: number; paidOn: string; cashAccountId: number };
+type Draft = BillDraft | PaymentDraft;
+
+async function reply(orgId: number | null, to: string, body: string, ref?: string) {
+  await queueMessage(await getDb(), { orgId, channel: "whatsapp", to, body, ref: ref ?? null });
+}
+
+/** Entities that run the trade features, for matching senders. */
+async function tradeOrgs(): Promise<number[]> {
+  const db = await getDb();
+  const rows = await db.select({ id: organizations.id, modules: tenants.modules, status: tenants.status }).from(organizations).innerJoin(tenants, eq(tenants.id, organizations.tenantId));
+  return rows.filter((r) => r.status === "active" && r.modules.includes("billing")).map((r) => r.id);
+}
+
+/** Owners of an entity: whoever can make bills there and has a phone, to be told about customers' messages. */
+async function ownerPhones(orgId: number): Promise<string[]> {
+  const out: string[] = [];
+  for (const u of await usersWithPhone(orgId)) {
+    const a = await actorFor(u.userId, orgId);
+    if (a?.permissions.has("billing.edit")) out.push(u.phone);
+  }
+  return out;
+}
+
+export async function handleInbound(m: { inboxId: number; from: string; body: string }): Promise<string> {
+  const today = todayIST();
+  const orgs = await tradeOrgs();
+  // 1. a user of one of the businesses
+  for (const u of await usersByPhone(m.from)) {
+    const orgId = u.orgIds.find((o) => orgs.includes(o));
+    if (orgId === undefined) continue;
+    const me = await actorFor(u.userId, orgId);
+    if (!me) continue;
+    const outcome = await ownerMessage(me, m, today);
+    await setInboundOutcome(m.inboxId, outcome, orgId);
+    return outcome;
+  }
+  // 2. a customer or reseller
+  const db = await getDb();
+  for (const orgId of orgs) {
+    const c = await findClientByPhone(db, orgId, m.from);
+    if (!c) continue;
+    const outcome = await customerMessage(orgId, c, m, today);
+    await setInboundOutcome(m.inboxId, outcome, orgId);
+    return outcome;
+  }
+  await setInboundOutcome(m.inboxId, "unknown sender: ignored");
+  return "unknown sender: ignored";
+}
+
+// ---------------------------------------------------------------- owner
+
+async function ownerMessage(me: Actor, m: { inboxId: number; from: string; body: string }, today: string): Promise<string> {
+  const c = parseOwner(m.body, today);
+  const say = (text: string) => reply(me.orgId, m.from, text);
+  const db = await getDb();
+  const pending = async () =>
+    (
+      await db
+        .select()
+        .from(assistantDrafts)
+        .where(and(eq(assistantDrafts.phone, m.from), eq(assistantDrafts.orgId, me.orgId), eq(assistantDrafts.status, "pending"), gt(assistantDrafts.createdAt, sql`now() - interval '24 hours'`)))
+        .orderBy(desc(assistantDrafts.id))
+        .limit(1)
+    )[0];
+
+  switch (c.kind) {
+    case "help":
+    case "unknown":
+      await say(c.kind === "unknown" ? `Sorry, I did not understand that.\n\n${HELP}` : HELP);
+      return c.kind === "help" ? "help sent" : "not understood: help sent";
+    case "no": {
+      const d = await pending();
+      if (!d) return (await say("Nothing waiting."), "no draft");
+      await db.update(assistantDrafts).set({ status: "cancelled", decidedAt: sql`now()` }).where(eq(assistantDrafts.id, d.id));
+      await say("Dropped. Nothing saved.");
+      return `draft ${d.id} cancelled`;
+    }
+    case "yes": {
+      const d = await pending();
+      if (!d) return (await say("Nothing waiting to save."), "no draft");
+      try {
+        const result = await confirmDraft(me, d.payload as Draft);
+        await db.update(assistantDrafts).set({ status: "confirmed", result, decidedAt: sql`now()` }).where(eq(assistantDrafts.id, d.id));
+        await say(result);
+        return `draft ${d.id} saved: ${result.split("\n")[0]}`;
+      } catch (e) {
+        const msg = e instanceof ApiError ? e.message : "Something went wrong; nothing was saved.";
+        if (!(e instanceof ApiError)) console.error("[assistant] confirm failed", e);
+        await db.update(assistantDrafts).set({ status: "failed", result: msg, decidedAt: sql`now()` }).where(eq(assistantDrafts.id, d.id));
+        await say(`Not saved: ${msg}`);
+        return `draft ${d.id} failed: ${msg}`;
+      }
+    }
+    case "stock": {
+      if (!me.permissions.has("inventory.view")) return (await say("You can't see stock."), "denied");
+      const [rows, items] = await Promise.all([stockOverview(me, "finished_good"), listItems(me.orgId, { type: "finished_good" })]);
+      const name = new Map(items.map((i) => [i.id, `${i.name} (${i.unit})`]));
+      const lines = rows.map((r) => `${name.get(r.itemId) ?? r.itemId}: ${r.onHand}${r.expired ? ` (+${r.expired} expired)` : ""}`);
+      await say(lines.length ? `Stock now:\n${lines.join("\n")}` : "No products set up yet.");
+      return "stock sent";
+    }
+    case "summary": {
+      const from = c.period === "today" ? today : `${today.slice(0, 7)}-01`;
+      const s = await tradeSummary(me.orgId, from, today, today);
+      await say(
+        [
+          c.period === "today" ? `Today, ${nice(today)}` : `This month (from ${nice(from)})`,
+          `Sales ${formatRupees(s.sales)} (${s.billCount} ${s.billCount === 1 ? "bill" : "bills"})`,
+          `Cost of goods ${formatRupees(s.costOfGoods)}`,
+          `Expenses ${formatRupees(s.expenses)}`,
+          `Profit ${formatRupees(s.profit)}`,
+          `Received ${formatRupees(s.received)}`,
+          `Customers owe ${formatRupees(s.toReceive)} (late ${formatRupees(s.overdue)})`,
+        ].join("\n"),
+      );
+      return "summary sent";
+    }
+    case "dues": {
+      if (!me.permissions.has("payments.view")) return (await say("You can't see dues."), "denied");
+      const scores = await creditScores(me.orgId, today);
+      const tag = (id: number) => {
+        const g = scores.get(id);
+        return !g || g.grade === "new" ? "" : ` [${g.grade}${g.now === "very_late" ? ", very late" : ""}]`;
+      };
+      if (!c.who) {
+        const s = await tradeSummary(me.orgId, today, today, today);
+        const top = s.customers.slice(0, 15).map((x) => `${x.name}${tag(x.clientId)}: ${formatRupees(x.balance)}${x.promisedOn ? ` (promised ${nice(x.promisedOn)})` : ""}`);
+        await say(top.length ? `Customers owe ${formatRupees(s.toReceive)}:\n${top.join("\n")}` : "Nobody owes anything.");
+        return "dues sent";
+      }
+      const who = await pickClient(me, c.who, m.from);
+      if (!who) return "customer unclear";
+      const st = await customerStatement(me.orgId, who.id);
+      const lines = st.open.map((o) => `${o.billNo} (${nice(o.billDate)}): ${formatRupees(o.balance)}${o.promisedOn ? `, promised ${nice(o.promisedOn)}` : ""}`);
+      const g = scores.get(who.id);
+      const grade = g && g.grade !== "new" ? `\nReliability ${g.grade} (${g.score}/100)${g.reasons.length ? `: ${g.reasons.join(", ")}` : ""}` : "";
+      await say(st.open.length ? `${who.name} owes ${formatRupees(st.balance)}${grade}\n${lines.join("\n")}` : `${who.name} owes nothing.${grade}`);
+      return "statement sent";
+    }
+    case "payment": {
+      if (!me.permissions.has("payments.edit")) return (await say("You can't record payments."), "denied");
+      const who = await pickClient(me, c.who, m.from);
+      if (!who) return "customer unclear";
+      const cash = (await listAccounts(me.orgId)).find((a) => a.isCash && a.active);
+      if (!cash) return (await say("No cash account is set up."), "no cash account");
+      const st = await customerStatement(me.orgId, who.id);
+      if (st.balance <= 0) return (await say(`${who.name} owes nothing.`), "nothing owed");
+      if (c.amount !== null && c.amount > st.balance) return (await say(`${who.name} owes only ${formatRupees(st.balance)}.`), "too much");
+      const amount = c.amount ?? st.balance;
+      const payload: PaymentDraft = { kind: "payment", clientId: who.id, amount, paidOn: today, cashAccountId: cash.id };
+      const summary =
+        amount >= st.balance
+          ? `Received ${formatRupees(amount)} from ${who.name} (${cash.name}): all ${st.open.length === 1 ? "of their bill" : `${st.open.length} bills`} cleared.\n\nReply YES to save, NO to drop.`
+          : `Received ${formatRupees(amount)} from ${who.name} (${cash.name}), oldest bills first.\nThey will owe ${formatRupees(st.balance - amount)}.\n\nReply YES to save, NO to drop.`;
+      await saveDraft(me, m, payload, summary);
+      return "payment draft";
+    }
+    case "promise": {
+      if (!me.permissions.has("payments.edit")) return (await say("You can't change dues."), "denied");
+      const who = await pickClient(me, c.who, m.from);
+      if (!who) return "customer unclear";
+      const r = await setPromise(db, me.orgId, who.id, c.on, { source: "owner", by: me.username, today });
+      if (!r.bills) return (await say(`${who.name} owes nothing.`), "nothing owed");
+      const gap = (await getOrg(me.orgId)).settings.reminders?.everyDays ?? 3;
+      await say(`Ok. I will ask ${who.name} for ${formatRupees(r.owed)} on ${nice(c.on)}, then every ${gap} days until it is paid.`);
+      return `promise ${c.on} (owner)`;
+    }
+    case "bill": {
+      if (!me.permissions.has("billing.edit")) return (await say("You can't make bills."), "denied");
+      const who = await pickClient(me, c.who, m.from);
+      if (!who) return "customer unclear";
+      const [items, rates] = await Promise.all([listItems(me.orgId, { type: "finished_good" }), ratesForClient(db, me.orgId, who.id, today)]);
+      const lines: BillDraft["lines"] = [];
+      const shown: { name: string; qty: number; unit: string; rate: number }[] = [];
+      const problems: string[] = [];
+      for (const l of c.lines as ItemLine[]) {
+        const hit = matchItem(l.text, items);
+        if (!hit) {
+          problems.push(`"${l.text}" is not one of your products (${items.map((i) => i.name).join(", ")})`);
+          continue;
+        }
+        const rate = l.rate ?? rates[hit.item.id];
+        if (rate === undefined) problems.push(`No price for ${hit.item.name}: write it like ${hit.item.name} 84*${l.qty}`);
+        lines.push({ itemId: hit.item.id, qty: l.qty, rate: l.rate });
+        shown.push({ name: hit.item.name, qty: l.qty, unit: hit.item.unit, rate: rate ?? 0 });
+      }
+      if (problems.length) return (await say(`Can't make this bill:\n${problems.join("\n")}`), "bill problems");
+      const total = shown.reduce((s, x) => s + x.qty * x.rate, 0);
+      const st = await customerStatement(me.orgId, who.id);
+      const summary = `Bill to ${who.name}:\n${billMessage({ lines: shown, total }, st.open.map((o) => o.balance)).replace(/\n\nPlease make payment$/, "")}\n\nReply YES to save${who.phone && who.whatsappOptIn ? " and send it to them" : ""}, NO to drop.`;
+      await saveDraft(me, m, { kind: "bill", clientId: who.id, billDate: today, lines }, summary);
+      return "bill draft";
+    }
+  }
+}
+
+async function saveDraft(me: Actor, m: { inboxId: number; from: string }, payload: Draft, summary: string) {
+  const db = await getDb();
+  // a new draft replaces one still waiting
+  await db.update(assistantDrafts).set({ status: "cancelled", decidedAt: sql`now()` }).where(and(eq(assistantDrafts.phone, m.from), eq(assistantDrafts.orgId, me.orgId), eq(assistantDrafts.status, "pending")));
+  await db.insert(assistantDrafts).values({ orgId: me.orgId, userId: me.id, phone: m.from, kind: payload.kind, payload, summary, inboxId: m.inboxId });
+  await reply(me.orgId, m.from, summary);
+}
+
+/** One customer for a name; otherwise ask which. */
+async function pickClient(me: Actor, name: string, phone: string) {
+  const all = (await listClients(me.orgId)).filter((c) => c.active);
+  const { match, candidates } = bestName(name, all);
+  if (match) return match;
+  await reply(me.orgId, phone, candidates.length ? `Which ${name}?\n${candidates.map((c) => c.name).join("\n")}\n\nSend again with the full name.` : `No customer called "${name}". Add them in the app first (Customers).`);
+  return null;
+}
+
+async function confirmDraft(me: Actor, d: Draft): Promise<string> {
+  const db = await getDb();
+  if (d.kind === "bill") {
+    const r = await db.transaction((tx) => createBill(tx, me, { clientId: d.clientId, billDate: d.billDate, dueDate: null, lines: d.lines, notes: null }, "whatsapp"));
+    const st = await customerStatement(me.orgId, d.clientId);
+    const client = (await listClients(me.orgId)).find((x) => x.id === d.clientId);
+    let sent = "";
+    if (client?.phone && client.whatsappOptIn) {
+      const saved = await getBill(me.orgId, r.id);
+      const earlier = st.open.filter((o) => o.billNo !== r.docNo).map((o) => o.balance);
+      await queueMessage(db, {
+        orgId: me.orgId,
+        channel: "whatsapp",
+        to: client.phone,
+        toName: client.name,
+        body: billMessage({ lines: saved.lines, total: r.total, docNo: r.docNo }, earlier),
+        template: process.env.WHATSAPP_BILL_TEMPLATE || null,
+        templateParams: process.env.WHATSAPP_BILL_TEMPLATE ? [client.name, r.docNo, String(r.total), String(st.balance)] : null,
+        ref: r.docNo,
+        dedupeKey: `bill:${me.orgId}:${r.docNo}`,
+      });
+      sent = `\nSent to ${client.name}.`;
+    }
+    return `Saved ${r.docNo}: ${formatRupees(r.total)}.\n${st.client.name} now owes ${formatRupees(st.balance)}.${sent}`;
+  }
+  const r = await db.transaction((tx) => receiveFromCustomer(tx, me, { clientId: d.clientId, paidOn: d.paidOn, amount: d.amount, cashAccountId: d.cashAccountId, instrumentRef: null, dueIds: null }));
+  const st = await customerStatement(me.orgId, d.clientId);
+  return `Saved ${formatRupees(d.amount)} from ${st.client.name}: ${r.applied.map((a) => `${a.docNo} ${formatRupees(a.amount)}`).join(", ")}.\nThey owe ${formatRupees(st.balance)} now.`;
+}
+
+// ---------------------------------------------------------------- customers
+
+async function customerMessage(orgId: number, c: { id: number; name: string; isReseller: boolean }, m: { inboxId: number; from: string; body: string }, today: string): Promise<string> {
+  const p = parseCustomer(m.body, today, c.isReseller);
+  const owners = await ownerPhones(orgId);
+  const tellOwner = (text: string) => Promise.all(owners.map((o) => reply(orgId, o, text)));
+  const db = await getDb();
+  switch (p.kind) {
+    case "auto_reply":
+      return "auto-reply: ignored";
+    case "promise": {
+      const { bills, owed } = await setPromise(db, orgId, c.id, p.on, { source: "customer", by: `whatsapp:${m.from}`, today });
+      if (!bills) return (await tellOwner(`${c.name}: "${m.body}"`), "promise but nothing owed: forwarded");
+      await reply(orgId, m.from, `Ok, noted for ${nice(p.on)}. Thank you.`);
+      await tellOwner(`${c.name} said they will pay on ${nice(p.on)} (${formatRupees(owed)}). Reminders paused till then.\n"${m.body}"`);
+      return `promise ${p.on}`;
+    }
+    case "paid_claim":
+      await tellOwner(`${c.name} says they paid:\n"${m.body}"\n\nWhen the money is in, reply:\npaid ${c.name} <amount>`);
+      return "payment claim: owner told";
+    case "reseller_sale": {
+      const items = await listItems(orgId, { type: "finished_good" });
+      const hit = matchItem(p.sale.text, items);
+      await recordResellerSale(db, orgId, `whatsapp:${m.from}`, { resellerId: c.id, soldOn: today, buyerName: p.sale.buyer, place: p.sale.place, itemId: hit?.item.id ?? null, itemText: hit ? null : p.sale.text, qty: p.sale.qty, rate: p.sale.rate }, "whatsapp");
+      await reply(orgId, m.from, `Noted: ${p.sale.qty}${hit ? ` ${hit.item.unit}` : ""} ${hit?.item.name ?? p.sale.text} to ${p.sale.buyer}${p.sale.place ? `, ${p.sale.place}` : ""}. Thank you.`);
+      return "reseller sale noted";
+    }
+    case "other":
+      await tellOwner(`${c.name}: "${m.body}"`);
+      return "forwarded to owner";
+  }
+}

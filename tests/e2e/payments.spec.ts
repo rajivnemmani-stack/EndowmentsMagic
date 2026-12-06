@@ -37,6 +37,12 @@ test("payments: a client's bill is tracked by due date, received in part, and it
   await expect(page.getByTestId("dash-receive")).toBeVisible();
   await row.getByRole("link", { name: client }).click();
   await expect(page.getByTestId("dues-table").locator("tbody tr")).toHaveCount(1);
+
+  // the rest comes in: nothing left open, so runs don't pile up on the dashboard (it lists the top 10)
+  await page.getByTestId("dues-table").locator("tbody tr").first().click();
+  await detail.locator('input[name="settleAmount"]').fill("6000");
+  await detail.getByTestId("settle-save").click();
+  await expect(detail.getByTestId("due-balance")).toHaveText("₹0.00");
 });
 
 test("access by module: the admin gives a user group view-only access to a module", async ({ page }) => {

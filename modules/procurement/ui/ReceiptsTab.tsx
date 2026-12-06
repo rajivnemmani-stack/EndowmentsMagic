@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { addDays, errorText, formatDay, itemNames, QueuedOffline, send, todayIST, useDraft, useI18n, useJson, whatsappText } from "@/modules/platform/client";
+import { addDays, errorText, formatDay, itemNames, QueuedOffline, Rich, send, todayIST, useDraft, useI18n, useJson, type Vars, whatsappText } from "@/modules/platform/client";
 import { useSession } from "@/modules/identity/client";
 import type { GrnDTO, PoDTO } from "../types";
 import type { ItemDTO } from "@/modules/catalog/client";
@@ -13,6 +13,7 @@ type Mode = null | "po" | "vendor" | "donor";
 export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: number | null; receivePo: number | null }) {
   const { data, go } = ctx;
   const { can } = useSession();
+  const { tr, locale } = useI18n();
   const { data: got, reload: load } = useJson<{ receipts: GrnDTO[] }>(`/api/purchases/receipts?from=${addDays(todayIST(), -120)}`);
   const list = got?.receipts ?? null;
   const [mode, setMode] = useState<Mode>(receivePo ? "po" : null);
@@ -34,12 +35,12 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
         <div className="border-b border-neutral-200 p-3">
           {can("purchases.receive") && (
             <button type="button" onClick={() => { setCreating(true); setMode(null); go("receipts"); }} className="w-full rounded-md bg-brand px-4 py-2.5 text-base font-semibold text-white" data-testid="mr-new">
-              📦 Record material received
+              {tr("📦 Record material received")}
             </button>
           )}
         </div>
         <ul className="min-h-0 flex-1 overflow-auto" data-testid="mr-list">
-          {list?.length === 0 && <li className="p-8 text-center text-sm text-neutral-500">No material receipts in the last 4 months.</li>}
+          {list?.length === 0 && <li className="p-8 text-center text-sm text-neutral-500">{tr("No material receipts in the last 4 months.")}</li>}
           {list?.map((g) => {
             const total = g.lines.reduce((s, l) => s + l.qty * (l.rate ?? 0), 0);
             return (
@@ -48,11 +49,11 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
                   className={`block w-full border-b border-neutral-100 px-4 py-3 text-left ${g.id === openId && !creating ? "bg-orange-50" : "hover:bg-neutral-50"}`}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-semibold">{from(g)}</span>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${g.source === "donor" ? "bg-purple-50 text-purple-800" : "bg-sky-50 text-sky-800"}`}>{g.source === "donor" ? "Donation" : g.poNo ? "Against order" : "Vendor"}</span>
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${g.source === "donor" ? "bg-purple-50 text-purple-800" : "bg-sky-50 text-sky-800"}`}>{g.source === "donor" ? tr("Donation") : g.poNo ? tr("Against order") : tr("Vendor")}</span>
                   </div>
                   <div className="mt-0.5 flex justify-between text-xs text-neutral-500">
-                    <span className="font-mono">{g.grnNo} · {formatDay(g.receivedOn)}</span>
-                    <span>{g.lines.length} items{total ? ` · ${rupees(total)}` : ""}</span>
+                    <span className="font-mono">{g.grnNo} · {formatDay(g.receivedOn, locale)}</span>
+                    <span>{tr("{n} items", { n: g.lines.length })}{total ? ` · ${rupees(total)}` : ""}</span>
                   </div>
                 </button>
               </li>
@@ -70,7 +71,7 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
         ) : open ? (
           <ReceiptDetail ctx={ctx} grn={open} />
         ) : (
-          <p className="p-10 text-center text-neutral-500">Pick a receipt on the left, or record new material.</p>
+          <p className="p-10 text-center text-neutral-500">{tr("Pick a receipt on the left, or record new material.")}</p>
         )}
       </div>
     </div>
@@ -78,22 +79,23 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
 }
 
 function ChooseMode({ onPick }: { onPick: (m: Mode) => void }) {
+  const { tr } = useI18n();
   const card = "flex flex-col items-start gap-1 rounded-xl border-2 border-neutral-200 bg-white p-5 text-left hover:border-brand hover:bg-orange-50";
   return (
     <div className="mx-auto max-w-3xl p-8">
-      <h2 className="mb-4 text-xl font-semibold">Where did the material come from?</h2>
+      <h2 className="mb-4 text-xl font-semibold">{tr("Where did the material come from?")}</h2>
       <div className="grid gap-4 sm:grid-cols-3">
         <button type="button" onClick={() => onPick("po")} className={card} data-testid="mr-mode-po">
-          <span className="text-3xl">🧾</span><span className="text-lg font-semibold">We ordered it</span>
-          <span className="text-sm text-neutral-600">Delivery against a purchase order. Everything is filled in for you.</span>
+          <span className="text-3xl">🧾</span><span className="text-lg font-semibold">{tr("We ordered it")}</span>
+          <span className="text-sm text-neutral-600">{tr("Delivery against a purchase order. Everything is filled in for you.")}</span>
         </button>
         <button type="button" onClick={() => onPick("vendor")} className={card} data-testid="mr-mode-vendor">
-          <span className="text-3xl">🚚</span><span className="text-lg font-semibold">Bought — no order</span>
-          <span className="text-sm text-neutral-600">A vendor delivered without a purchase order.</span>
+          <span className="text-3xl">🚚</span><span className="text-lg font-semibold">{tr("Bought — no order")}</span>
+          <span className="text-sm text-neutral-600">{tr("A vendor delivered without a purchase order.")}</span>
         </button>
         <button type="button" onClick={() => onPick("donor")} className={card} data-testid="mr-mode-donor">
-          <span className="text-3xl">🙏</span><span className="text-lg font-semibold">Donation</span>
-          <span className="text-sm text-neutral-600">Given by a devotee or donor. Prints a thank-you receipt.</span>
+          <span className="text-3xl">🙏</span><span className="text-lg font-semibold">{tr("Donation")}</span>
+          <span className="text-sm text-neutral-600">{tr("Given by a devotee or donor. Prints a thank-you receipt.")}</span>
         </button>
       </div>
     </div>
@@ -113,7 +115,7 @@ type Form = {
 
 function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode: Exclude<Mode, null>; receivePo: number | null; onBack: () => void; onSaved: (id: number) => Promise<void> }) {
   const { data, itemsById, toast } = ctx;
-  const { lang, unitLabel } = useI18n();
+  const { lang, unitLabel, tr, locale } = useI18n();
   const today = todayIST();
   const blank: Form = { poId: 0, supplierId: 0, donor: { name: "", phone: "", address: "", pan: "" }, receivedOn: today, invoiceNo: "", notes: "", lines: [] };
   const [f, setF, clear] = useDraft<Form>(`receipt.${mode}`, blank);
@@ -176,10 +178,10 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
     e.preventDefault();
     setErr(null);
     const lines = f.lines.filter((l) => Number(l.qty) > 0);
-    if (mode === "po" && !f.poId) return setErr("Pick the purchase order");
-    if (mode === "vendor" && !f.supplierId) return setErr("Pick the vendor");
-    if (mode === "donor" && !f.donor.name.trim()) return setErr("Enter the donor's name");
-    if (!lines.length) return setErr("Enter the quantity received for at least one item");
+    if (mode === "po" && !f.poId) return setErr(tr("Pick the purchase order"));
+    if (mode === "vendor" && !f.supplierId) return setErr(tr("Pick the vendor"));
+    if (mode === "donor" && !f.donor.name.trim()) return setErr(tr("Enter the donor's name"));
+    if (!lines.length) return setErr(tr("Enter the quantity received for at least one item"));
     const base = { receivedOn: f.receivedOn, invoiceNo: f.invoiceNo || null, notes: f.notes || null };
     const body =
       mode === "po"
@@ -195,14 +197,14 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
     try {
       const r = await send<{ id: number; grnNo: string }>("/api/purchases/receipts", "POST", body, mode === "donor" ? `Donation from ${f.donor.name}` : "Material receipt");
       clear();
-      toast(`✓ ${r.grnNo} saved — stock added to inventory.`);
+      toast(tr("✓ {no} saved — stock added to inventory.", { no: r.grnNo }));
       await onSaved(r.id);
     } catch (e2) {
       if (e2 instanceof QueuedOffline) {
         clear();
-        toast("📶 No internet — receipt saved on this computer. It will be recorded (and numbered) when the connection is back.");
+        toast(tr("📶 No internet — receipt saved on this computer. It will be recorded (and numbered) when the connection is back."));
         onBack();
-      } else setErr(errorText(e2));
+      } else setErr(tr(errorText(e2)));
     } finally {
       setBusy(false);
     }
@@ -213,69 +215,69 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
   return (
     <form onSubmit={save} className="max-w-4xl space-y-4 p-6" data-testid={`mr-form-${mode}`}>
       <div className="flex items-center gap-3">
-        <button type="button" onClick={onBack} className="text-sm text-neutral-500 hover:underline">← back</button>
-        <h2 className="text-lg font-semibold">{mode === "po" ? "Goods arrived against an order" : mode === "vendor" ? "Bought from a vendor (no order)" : "Donation received"}</h2>
+        <button type="button" onClick={onBack} className="text-sm text-neutral-500 hover:underline">{tr("← back")}</button>
+        <h2 className="text-lg font-semibold">{mode === "po" ? tr("Goods arrived against an order") : mode === "vendor" ? tr("Bought from a vendor (no order)") : tr("Donation received")}</h2>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
         {mode === "po" && (
-          <label className="block text-sm sm:col-span-2"><span className="mb-1 block font-medium">Purchase order *</span>
+          <label className="block text-sm sm:col-span-2"><span className="mb-1 block font-medium">{tr("Purchase order *")}</span>
             <select value={f.poId || ""} onChange={(e) => { const o = orders.find((x) => x.id === Number(e.target.value)); if (o) fillFromPo(o); }} className={field} data-testid="mr-po">
-              <option value="">Choose…</option>
-              {orders.map((o) => <option key={o.id} value={o.id}>{o.poNo} — {data.suppliers.find((s) => s.id === o.supplierId)?.name} ({formatDay(o.orderDate)})</option>)}
+              <option value="">{tr("Choose…")}</option>
+              {orders.map((o) => <option key={o.id} value={o.id}>{o.poNo} — {data.suppliers.find((s) => s.id === o.supplierId)?.name} ({formatDay(o.orderDate, locale)})</option>)}
             </select>
-            {orders.length === 0 && <span className="mt-1 block text-xs text-neutral-500">No open orders. Use “Bought — no order” instead.</span>}
+            {orders.length === 0 && <span className="mt-1 block text-xs text-neutral-500">{tr("No open orders. Use “Bought — no order” instead.")}</span>}
           </label>
         )}
         {mode === "vendor" && (
-          <label className="block text-sm sm:col-span-2"><span className="mb-1 block font-medium">Vendor *</span>
+          <label className="block text-sm sm:col-span-2"><span className="mb-1 block font-medium">{tr("Vendor *")}</span>
             <select value={f.supplierId || ""} onChange={(e) => setF({ ...f, supplierId: Number(e.target.value) })} className={field} data-testid="mr-vendor">
-              <option value="">Choose…</option>
+              <option value="">{tr("Choose…")}</option>
               {data.suppliers.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </label>
         )}
         {mode === "donor" && (
           <>
-            <label className="block text-sm"><span className="mb-1 block font-medium">Donor name *</span>
+            <label className="block text-sm"><span className="mb-1 block font-medium">{tr("Donor name *")}</span>
               <input value={f.donor.name} onChange={(e) => setDonorName(e.target.value)} list="donor-names" className={field} name="donorName" autoComplete="off" data-testid="mr-donor-name" />
               <datalist id="donor-names">{donors.map((d) => <option key={d.name + d.phone} value={d.name}>{d.phone ?? ""}</option>)}</datalist>
             </label>
-            <label className="block text-sm"><span className="mb-1 block font-medium">Mobile (for WhatsApp receipt)</span>
+            <label className="block text-sm"><span className="mb-1 block font-medium">{tr("Mobile (for WhatsApp receipt)")}</span>
               <input value={f.donor.phone} onChange={(e) => setDonorPhone(e.target.value)} inputMode="tel" className={field} name="donorPhone" />
             </label>
           </>
         )}
-        <label className="block text-sm"><span className="mb-1 block font-medium">Date received</span>
+        <label className="block text-sm"><span className="mb-1 block font-medium">{tr("Date received")}</span>
           <input type="date" max={today} value={f.receivedOn} onChange={(e) => setF({ ...f, receivedOn: e.target.value })} className={field} />
         </label>
         {mode === "donor" ? (
           <>
-            <label className="block text-sm sm:col-span-2"><span className="mb-1 block font-medium">Address / place</span>
+            <label className="block text-sm sm:col-span-2"><span className="mb-1 block font-medium">{tr("Address / place")}</span>
               <input value={f.donor.address} onChange={(e) => setF({ ...f, donor: { ...f.donor, address: e.target.value } })} className={field} />
             </label>
-            <label className="block text-sm"><span className="mb-1 block font-medium">PAN <span className="font-normal text-neutral-500">(only if 80G receipt needed)</span></span>
+            <label className="block text-sm"><span className="mb-1 block font-medium">PAN <span className="font-normal text-neutral-500">{tr("(only if 80G receipt needed)")}</span></span>
               <input value={f.donor.pan} onChange={(e) => setF({ ...f, donor: { ...f.donor, pan: e.target.value.toUpperCase() } })} maxLength={10} className={`${field} font-mono`} placeholder="ABCDE1234F" />
             </label>
           </>
         ) : (
-          <label className="block text-sm"><span className="mb-1 block font-medium">Vendor bill no.</span>
-            <input value={f.invoiceNo} onChange={(e) => setF({ ...f, invoiceNo: e.target.value })} className={field} placeholder="optional" />
+          <label className="block text-sm"><span className="mb-1 block font-medium">{tr("Vendor bill no.")}</span>
+            <input value={f.invoiceNo} onChange={(e) => setF({ ...f, invoiceNo: e.target.value })} className={field} placeholder={tr("optional")} />
           </label>
         )}
       </div>
 
-      {mode === "po" && po && <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-900">Filled in as <b>everything arrived</b>. If something came short, change that quantity. Put 0 for items that didn&apos;t come.</p>}
+      {mode === "po" && po && <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-900"><Rich text="Filled in as {all}. If something came short, change that quantity. Put 0 for items that didn't come." parts={{ all: <b>{tr("everything arrived")}</b> }} /></p>}
 
       {(mode !== "po" || f.poId > 0) && (
         <table className="w-full text-sm" data-testid="mr-lines">
           <thead className="text-left text-xs uppercase text-neutral-500">
             <tr>
-              <th className="py-1">Item</th>
-              {mode === "po" && <th className="w-28 text-right">Still due</th>}
-              <th className="w-40 text-right">Received</th>
-              <th className="w-32 text-right">{mode === "donor" ? "Est. value/unit ₹" : "Rate ₹"}</th>
-              <th className="w-40 pl-3">Use-by date</th>
+              <th className="py-1">{tr("Item")}</th>
+              {mode === "po" && <th className="w-28 text-right">{tr("Still due")}</th>}
+              <th className="w-40 text-right">{tr("Received")}</th>
+              <th className="w-32 text-right">{mode === "donor" ? tr("Est. value/unit ₹") : tr("Rate ₹")}</th>
+              <th className="w-40 pl-3">{tr("Use-by date")}</th>
               <th className="w-8" />
             </tr>
           </thead>
@@ -288,54 +290,56 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
                   <td className="py-1.5 font-medium">{itemNames(it, lang).primary}</td>
                   {mode === "po" && <td className="tabular text-right text-neutral-500">{l.ordered} {unitLabel(it.unit)}</td>}
                   <td className="text-right">
-                    <input value={l.qty} onChange={(e) => upd(i, { qty: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" aria-label={`Received quantity of ${it.name}`}
+                    <input value={l.qty} onChange={(e) => upd(i, { qty: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" aria-label={tr("Received quantity of {item}", { item: itemNames(it, lang).primary })}
                       className={`tabular w-24 rounded border px-2 py-1 text-right ${short ? "border-amber-400 bg-amber-50" : "border-neutral-300"}`} /> <span className="text-xs text-neutral-500">{unitLabel(it.unit)}</span>
                   </td>
-                  <td className="text-right"><input value={l.rate} onChange={(e) => upd(i, { rate: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" placeholder={mode === "donor" ? "optional" : ""} className="tabular w-24 rounded border border-neutral-300 px-2 py-1 text-right" aria-label={`Rate of ${it.name}`} /></td>
+                  <td className="text-right"><input value={l.rate} onChange={(e) => upd(i, { rate: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" placeholder={mode === "donor" ? tr("optional") : ""} className="tabular w-24 rounded border border-neutral-300 px-2 py-1 text-right" aria-label={tr("Rate of {item}", { item: itemNames(it, lang).primary })} /></td>
                   <td className="pl-3">
-                    <input type="date" min={f.receivedOn} value={l.expiryDate} onChange={(e) => upd(i, { expiryDate: e.target.value })} className="rounded border border-neutral-300 px-1 py-1 text-xs" aria-label={`Use-by date of ${it.name}`} title={autoExpiry(it, f.receivedOn)} />
-                    {!l.expiryDate && <div className="text-[11px] text-neutral-400">{autoExpiry(it, f.receivedOn)}</div>}
+                    <input type="date" min={f.receivedOn} value={l.expiryDate} onChange={(e) => upd(i, { expiryDate: e.target.value })} className="rounded border border-neutral-300 px-1 py-1 text-xs" aria-label={tr("Use-by date of {item}", { item: itemNames(it, lang).primary })} title={autoExpiry(it, f.receivedOn, tr, locale)} />
+                    {!l.expiryDate && <div className="text-[11px] text-neutral-400">{autoExpiry(it, f.receivedOn, tr, locale)}</div>}
                   </td>
-                  <td className="text-right">{mode !== "po" && <button type="button" onClick={() => setF({ ...f, lines: f.lines.filter((_, k) => k !== i) })} aria-label={`Remove ${it.name}`} className="px-2 text-neutral-400 hover:text-red-600">✕</button>}</td>
+                  <td className="text-right">{mode !== "po" && <button type="button" onClick={() => setF({ ...f, lines: f.lines.filter((_, k) => k !== i) })} aria-label={tr("Remove {name}", { name: itemNames(it, lang).primary })} className="px-2 text-neutral-400 hover:text-red-600">✕</button>}</td>
                 </tr>
               );
             })}
           </tbody>
-          {total > 0 && <tfoot><tr><td colSpan={mode === "po" ? 3 : 2} className="pt-2 text-right font-semibold">{mode === "donor" ? "Estimated value" : "Total"}</td><td className="tabular pt-2 text-right font-semibold">{rupees(total)}</td><td colSpan={2} /></tr></tfoot>}
+          {total > 0 && <tfoot><tr><td colSpan={mode === "po" ? 3 : 2} className="pt-2 text-right font-semibold">{mode === "donor" ? tr("Estimated value") : tr("Total")}</td><td className="tabular pt-2 text-right font-semibold">{rupees(total)}</td><td colSpan={2} /></tr></tfoot>}
         </table>
       )}
       {mode !== "po" && (
-        <select value="" onChange={(e) => e.target.value && add(Number(e.target.value))} className={field} aria-label="Add item" data-testid="mr-add">
-          <option value="">+ Add an item…</option>
+        <select value="" onChange={(e) => e.target.value && add(Number(e.target.value))} className={field} aria-label={tr("Add item")} data-testid="mr-add">
+          <option value="">{tr("+ Add an item…")}</option>
           {(["raw_material", "packing_material", "finished_good"] as const).map((t) => {
             const opts = pickable.filter((i) => i.itemType === t);
-            return opts.length ? <optgroup key={t} label={t === "raw_material" ? "Raw materials" : t === "packing_material" ? "Packing materials" : "Finished goods"}>{opts.map((i) => <option key={i.id} value={i.id}>{itemNames(i, lang).primary} ({i.unit})</option>)}</optgroup> : null;
+            return opts.length ? <optgroup key={t} label={t === "raw_material" ? tr("Raw materials") : t === "packing_material" ? tr("Packing materials") : tr("Finished goods")}>{opts.map((i) => <option key={i.id} value={i.id}>{itemNames(i, lang).primary} ({unitLabel(i.unit)})</option>)}</optgroup> : null;
           })}
         </select>
       )}
-      <input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder={mode === "donor" ? "Purpose / occasion (optional), e.g. for Annadanam" : "Note (optional)"} className={field} />
+      <input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder={mode === "donor" ? tr("Purpose / occasion (optional), e.g. for Annadanam") : tr("Note (optional)")} className={field} />
       {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
-      <button type="submit" disabled={busy} className="rounded-md bg-brand px-6 py-2.5 text-base font-semibold text-white disabled:opacity-50" data-testid="mr-save">Save receipt & add to stock</button>
+      <button type="submit" disabled={busy} className="rounded-md bg-brand px-6 py-2.5 text-base font-semibold text-white disabled:opacity-50" data-testid="mr-save">{tr("Save receipt & add to stock")}</button>
     </form>
   );
 }
 
-function autoExpiry(it: ItemDTO, from: string) {
-  return it.shelfLifeDays == null ? "doesn't expire" : `auto: ${formatDay(addDays(from, it.shelfLifeDays))}`;
+function autoExpiry(it: ItemDTO, from: string, tr: (t: string, v?: Vars) => string, locale: string) {
+  return it.shelfLifeDays == null ? tr("doesn't expire") : tr("auto: {date}", { date: formatDay(addDays(from, it.shelfLifeDays), locale) });
 }
 
 function ReceiptDetail({ ctx, grn }: { ctx: Ctx; grn: GrnDTO }) {
   const { data, itemsById } = ctx;
+  const i18n = useI18n();
+  const { tr } = i18n;
   const supplier = data.suppliers.find((s) => s.id === grn.supplierId);
   const phone = grn.source === "donor" ? grn.donor?.phone : supplier?.phone;
   const btn = "rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm hover:bg-neutral-50";
   return (
     <div className="p-4">
       <div className="mb-4 flex flex-wrap gap-2">
-        <button type="button" onClick={() => whatsappText(receiptText(grn, data.org, supplier, itemsById), phone ?? undefined)} className="rounded-md bg-[#25D366] px-4 py-2 font-semibold text-white" data-testid="mr-whatsapp">
-          WhatsApp {grn.source === "donor" ? "thank-you to donor" : "to vendor"}
+        <button type="button" onClick={() => whatsappText(receiptText(grn, data.org, supplier, itemsById, i18n), phone ?? undefined)} className="rounded-md bg-[#25D366] px-4 py-2 font-semibold text-white" data-testid="mr-whatsapp">
+          {grn.source === "donor" ? tr("WhatsApp thank-you to donor") : tr("WhatsApp to vendor")}
         </button>
-        <a href={`/purchases/print/receipt/${grn.id}`} target="_blank" rel="noopener" className={btn}>🖨 Print</a>
+        <a href={`/purchases/print/receipt/${grn.id}`} target="_blank" rel="noopener" className={btn}>{tr("🖨 Print")}</a>
       </div>
       <div className="rounded-lg shadow-sm"><ReceiptDoc grn={grn} org={data.org} supplier={supplier} items={itemsById} /></div>
     </div>

@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { encodeFormQr, paginate, PaperFormPage, PRINT_CSS } from "@/modules/capture/client";
 import { currentActor } from "@/modules/identity";
-import { addDays, isDay, todayIST } from "@/modules/platform/client";
+import { addDays, isDay, T, todayIST } from "@/modules/platform/client";
 import { getOrg } from "@/modules/platform";
 import { listItems, listUnits } from "@/modules/catalog";
 import { SalesFormToolbar } from "@/app/sales/form/toolbar";
@@ -29,7 +29,7 @@ async function Sheets({ searchParams }: { searchParams: Promise<Record<string, s
   const sp = await searchParams;
   const me = await currentActor();
   if (!me) redirect("/login?next=/sales");
-  if (!me.permissions.has("sales.view")) return <p className="p-8 text-center">Your role does not allow printing sales sheets.</p>;
+  if (!me.permissions.has("sales.view")) return <p className="p-8 text-center"><T>Your role does not allow printing sales sheets.</T></p>;
   const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : undefined);
   const blank = Math.min(31, Math.max(0, Number(one("blank") ?? 0) || 0));
   const start = one("date") && isDay(one("date")!) ? one("date")! : todayIST();
@@ -85,7 +85,7 @@ export default function SalesFormPage({ searchParams }: PageProps<"/sales/form">
   return (
     <main className="print-root">
       <style>{PRINT_CSS}</style>
-      <Suspense fallback={<p className="p-8 text-center">Preparing sheets…</p>}>
+      <Suspense fallback={<p className="p-8 text-center"><T>Preparing sheets…</T></p>}>
         <Sheets searchParams={searchParams} />
       </Suspense>
     </main>

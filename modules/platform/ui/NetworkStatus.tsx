@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { useI18n } from "./i18n";
 import { clearFailed, failedActions, flushOutbox, outbox, subscribeOutbox } from "./net";
 
 // stable snapshots for useSyncExternalStore (re-read only when the outbox changes)
@@ -17,6 +18,7 @@ const server = { online: true, pending: 0, failed: "[]" };
  */
 export function NetworkStatus() {
   const s = useSyncExternalStore(subscribeOutbox, read, () => server);
+  const { tr } = useI18n();
   const [justSent, setJustSent] = useState(0);
   const failed = JSON.parse(s.failed) as { label: string; message: string }[];
 
@@ -45,33 +47,33 @@ export function NetworkStatus() {
     <div className="fixed bottom-0 left-0 right-0 z-[60] space-y-px text-sm print:hidden" data-testid="network-status">
       {!s.online && (
         <div className="bg-neutral-800 px-4 py-1.5 text-white">
-          ⚡ No internet connection. Keep working — changes are kept on this computer and sent automatically when it is back.
+          ⚡ {tr("No internet connection. Keep working — changes are kept on this computer and sent automatically when it is back.")}
         </div>
       )}
       {s.pending > 0 && (
         <div className="bg-amber-100 px-4 py-1.5 text-amber-900" data-testid="outbox-pending">
-          ⏳ {s.pending} action{s.pending > 1 ? "s" : ""} waiting to be sent…
+          ⏳ {tr(s.pending > 1 ? "{n} actions waiting to be sent…" : "{n} action waiting to be sent…", { n: s.pending })}
           {s.online && (
             <button type="button" className="ml-3 underline" onClick={() => void flushOutbox()}>
-              Send now
+              {tr("Send now")}
             </button>
           )}
         </div>
       )}
       {justSent > 0 && (
         <div className="bg-emerald-100 px-4 py-1.5 text-emerald-900">
-          ✓ {justSent} saved action{justSent > 1 ? "s were" : " was"} sent after the connection came back.
+          ✓ {tr(justSent > 1 ? "{n} saved actions were sent after the connection came back." : "{n} saved action was sent after the connection came back.", { n: justSent })}
         </div>
       )}
       {failed.length > 0 && (
         <div className="bg-red-100 px-4 py-1.5 text-red-900">
           {failed.map((f, i) => (
             <div key={i}>
-              ✗ Not accepted: {f.label} — {f.message}
+              ✗ {tr("Not accepted: {label} — {message}", { label: tr(f.label), message: tr(f.message) })}
             </div>
           ))}
           <button type="button" className="underline" onClick={clearFailed}>
-            Dismiss
+            {tr("Dismiss")}
           </button>
         </div>
       )}

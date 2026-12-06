@@ -10,23 +10,26 @@ import { describe, expect, it } from "vitest";
  */
 const DEPS: Record<string, string[]> = {
   platform: [],
-  identity: ["platform"],
+  messaging: ["platform"],
+  identity: ["platform", "messaging"],
   approvals: ["platform", "identity"],
   parties: ["platform", "identity"],
   catalog: ["platform", "identity", "parties"],
-  pricing: ["platform", "identity", "catalog"],
+  pricing: ["platform", "identity", "catalog", "parties"],
   bom: ["platform", "identity", "catalog"],
   capture: ["platform", "catalog"],
   finance: ["platform", "identity", "parties"],
   events: ["platform", "finance"],
-  payments: ["platform", "identity", "parties", "finance"],
+  payments: ["platform", "identity", "parties", "finance", "messaging"],
   inventory: ["platform", "identity", "catalog", "bom", "events"],
   planning: ["platform", "identity", "catalog", "pricing", "capture"],
   sales: ["platform", "identity", "catalog", "pricing", "inventory", "events", "capture"],
   procurement: ["platform", "identity", "catalog", "parties", "bom", "planning", "inventory", "events", "capture"],
+  billing: ["platform", "identity", "catalog", "parties", "pricing", "inventory", "events", "finance", "payments", "messaging"],
+  assistant: ["platform", "identity", "catalog", "parties", "pricing", "inventory", "finance", "payments", "billing", "messaging", "procurement"],
   shell: ["platform", "identity", "approvals"],
-  insights: ["platform", "identity", "catalog", "pricing", "bom", "inventory", "planning", "sales", "procurement", "parties", "finance", "shell"],
-  onboarding: ["platform", "identity", "parties", "catalog", "pricing", "bom", "finance", "inventory", "planning", "sales", "procurement", "shell"],
+  insights: ["platform", "identity", "catalog", "pricing", "bom", "inventory", "planning", "sales", "procurement", "parties", "finance", "payments", "billing", "messaging", "shell"],
+  onboarding: ["platform", "identity", "parties", "catalog", "pricing", "bom", "finance", "inventory", "planning", "sales", "procurement", "payments", "billing", "messaging", "shell"],
 };
 const ENTRIES = new Set(["", "client", "schema"]);
 const ROOT = path.resolve(__dirname, "../..");

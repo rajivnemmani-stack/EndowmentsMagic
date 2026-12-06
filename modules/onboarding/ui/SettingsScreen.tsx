@@ -11,12 +11,13 @@ const LANGS = ["te", "hi", "ta", "kn", "ml", "mr"];
 
 export function SettingsScreen() {
   const { data, error } = useMasters();
-  if (error) return <div role="alert" className="p-8 text-red-700">Could not load: {error}</div>;
+  const { tr } = useI18n();
+  if (error) return <div role="alert" className="p-8 text-red-700">{tr("Could not load: {error}", { error: tr(error) })}</div>;
   return <div className="min-h-0 flex-1 overflow-auto bg-neutral-50">{data ? <OrgForm key={data.org.id} org={data.org} /> : null}</div>;
 }
 
 function OrgForm({ org }: { org: OrgDTO }) {
-  const { t, langName, configure } = useI18n();
+  const { t, tr, langName, configure } = useI18n();
   const { refresh } = useSession();
   const [f, setF] = useState({
     name: org.name,
@@ -54,7 +55,7 @@ function OrgForm({ org }: { org: OrgDTO }) {
       await refresh(); // the header shows the new name / logo at once
       setStatus({ ok: true, text: t("saved") });
     } catch (e2) {
-      setStatus({ ok: false, text: e2 instanceof Error ? e2.message : String(e2) });
+      setStatus({ ok: false, text: tr(e2 instanceof Error ? e2.message : String(e2)) });
     } finally {
       setBusy(false);
     }
@@ -95,8 +96,8 @@ function OrgForm({ org }: { org: OrgDTO }) {
       <section className="space-y-4 rounded-lg border border-neutral-200 bg-white p-5">
         <h2 className="font-semibold">{t("wording")}</h2>
         <div className="grid grid-cols-2 gap-4">
-          <Label k={t("moduleTitle")} hint="e.g. Prasadam Projections">
-            <input value={f.titleEn} onChange={(e) => setF({ ...f, titleEn: e.target.value })} className={field} name="titleEn" placeholder="Sales Projections" />
+          <Label k={t("moduleTitle")} hint={tr("e.g. Prasadam Projections")}>
+            <input value={f.titleEn} onChange={(e) => setF({ ...f, titleEn: e.target.value })} className={field} name="titleEn" placeholder={tr("Sales Projections")} />
           </Label>
           {L && (
             <Label k={t("moduleTitleLocal", { lang: L })}>
@@ -119,7 +120,7 @@ function OrgForm({ org }: { org: OrgDTO }) {
             <div className="flex items-center gap-2">
               <input type="color" value={f.brandColor || "#c2410c"} onChange={(e) => setF({ ...f, brandColor: e.target.value })} className="h-8 w-12 rounded border border-neutral-300" />
               {f.brandColor && (
-                <button type="button" onClick={() => setF({ ...f, brandColor: "" })} className="text-xs text-neutral-500 hover:underline">reset</button>
+                <button type="button" onClick={() => setF({ ...f, brandColor: "" })} className="text-xs text-neutral-500 hover:underline">{tr("reset")}</button>
               )}
             </div>
           </Label>

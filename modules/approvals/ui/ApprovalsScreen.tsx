@@ -2,7 +2,7 @@
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useSession } from "@/modules/identity/client";
-import { errorText, formatDateTime, type MsgKey, send, useI18n } from "@/modules/platform/client";
+import { errorText, fillNodes, formatDateTime, msg, type MsgKey, send, useI18n } from "@/modules/platform/client";
 import type { ApprovalDTO, ApprovalStatus, SnapshotRows } from "../types";
 import { APPROVALS_CHANGED } from "./events";
 
@@ -17,9 +17,9 @@ const STATUS_STYLE: Record<ApprovalStatus, string> = {
   failed: "bg-red-100 text-red-800",
 };
 const STATUS_ICON: Record<ApprovalStatus, string> = { pending: "⏳", applying: "⚙", approved: "✓", rejected: "✕", withdrawn: "↩", failed: "⚠" };
-const STEP_TEXT = { submitted: "Requested", approved: "Approved", rejected: "Rejected", withdrawn: "Withdrawn", failed: "Could not apply" } as const;
+const STEP_TEXT = { submitted: msg("Requested"), approved: msg("Approved"), rejected: msg("Rejected"), withdrawn: msg("Withdrawn"), failed: msg("Could not apply") } as const;
 
-const when = (iso: string | null) => (iso ? formatDateTime(iso) : "");
+const when = (iso: string | null, locale: string) => (iso ? formatDateTime(iso, locale) : "");
 const show = (v: SnapshotRows[number][1] | undefined) => (v === null || v === undefined || v === "" ? "—" : String(v));
 
 /**
@@ -28,7 +28,7 @@ const show = (v: SnapshotRows[number][1] | undefined) => (v === null || v === un
  * a note. Makers follow their own requests; auditors see everything.
  */
 export function ApprovalsScreen() {
-  const { t } = useI18n();
+  const { t, tr } = useI18n();
   const { can, me } = useSession();
   const sp = useSearchParams();
   const decider = can("approvals.decide");
@@ -51,7 +51,7 @@ export function ApprovalsScreen() {
       const body = await res?.json().catch(() => ({}));
       if (!live) return;
       if (!res?.ok) {
-        setErr(body?.message ?? "Could not load the requests");
+        setErr(body?.message ?? msg("Could not load the requests"));
         return;
       }
       setErr("");
@@ -71,6 +71,9 @@ export function ApprovalsScreen() {
     { key: "mine", label: "apMine", show: true },
     { key: "all", label: "apAll", show: auditor },
   ];
+  // which tabs show depends on the role: nothing until the session is known (this also keeps the
+  // server HTML free of text, so the chosen language never has to replace it during hydration)
+  if (!box) return <main className="mx-auto w-full max-w-5xl flex-1 p-6"><div className="h-40 animate-pulse rounded-lg bg-neutral-100" /></main>;
 
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 space-y-4 overflow-y-auto p-6">
@@ -86,9 +89,9 @@ export function ApprovalsScreen() {
           ))}
         </div>
         {box !== "todo" && (
-          <select value={status} onChange={(e) => setStatus(e.target.value as ApprovalStatus | "")} aria-label="Status"
+          <select value={status} onChange={(e) => setStatus(e.target.value as ApprovalStatus | "")} aria-label={tr("Status")}
             className="ml-auto rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm">
-            <option value="">All statuses</option>
+            <option value="">{tr("All statuses")}</option>
             {(["pending", "approved", "rejected", "failed", "withdrawn"] as const).map((s) => (
               <option key={s} value={s}>{t(`st_${s}`)}</option>
             ))}
@@ -98,15 +101,15 @@ export function ApprovalsScreen() {
 
       {decider && box === "todo" && (
         <p className="text-sm text-neutral-600">
-          You are the final authority. Approving applies the change at once; rejecting leaves everything as it is and tells the person why.
+          {tr("You are the final authority. Approving applies the change at once; rejecting leaves everything as it is and tells the person why.")}
         </p>
       )}
       {!decider && box === "mine" && (
         <p className="text-sm text-neutral-600">
-          Changes to master data and to submitted records wait here until the Executive Officer approves them.
+          {tr("Changes to master data and to submitted records wait here until the Executive Officer approves them.")}
         </p>
       )}
-      {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+      {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{tr(err)}</p>}
       {!rows && !err && <div className="h-40 animate-pulse rounded-lg bg-neutral-100" />}
       {rows?.length === 0 && <p className="rounded-lg border border-dashed border-neutral-300 p-8 text-center text-neutral-500" data-testid="ap-empty">{t("apNone")}</p>}
 
@@ -145,7 +148,7 @@ function RequestCard({ r, expanded, onToggle, canDecide, canWithdraw, showEntity
   showEntity: boolean;
   onChanged: (r: ApprovalDTO) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tr, locale } = useI18n();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -164,7 +167,7 @@ function RequestCard({ r, expanded, onToggle, canDecide, canWithdraw, showEntity
   }
   const approve = () => act(`/api/approvals/${r.id}/decide`, { approve: true, note: note.trim() || null }, `Approve request #${r.id}`);
   const reject = () => {
-    if (note.trim().length < 3) return setErr("Write a short note saying why it is rejected");
+    if (note.trim().length < 3) return setErr(msg("Write a short note saying why it is rejected"));
     void act(`/api/approvals/${r.id}/decide`, { approve: false, note: note.trim() }, `Reject request #${r.id}`);
   };
 
@@ -173,11 +176,11 @@ function RequestCard({ r, expanded, onToggle, canDecide, canWithdraw, showEntity
       <button type="button" onClick={onToggle} aria-expanded={expanded} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-neutral-50">
         <span className="mt-0.5 font-mono text-xs text-neutral-400">#{r.id}</span>
         <span className="min-w-0 flex-1">
-          <span className="block font-medium text-neutral-900">{r.title}</span>
+          <span className="block font-medium text-neutral-900">{tr(r.title)}</span>
           <span className="block text-xs text-neutral-500">
-            {r.requestedByName} · {when(r.requestedAt)}
-            {showEntity && <> · {r.entityName}</>}
-            {r.decidedByName && r.status !== "pending" && <> · {t(`st_${r.status}`)} by {r.decidedByName}</>}
+            {r.requestedByName} · {when(r.requestedAt, locale)}
+            {showEntity && <> · {tr(r.entityName)}</>}
+            {r.decidedByName && r.status !== "pending" && <> · {tr("{status} by {name}", { status: t(`st_${r.status}`), name: r.decidedByName })}</>}
           </span>
           {r.reason && <span className="mt-1 block text-sm text-neutral-700">“{r.reason}”</span>}
         </span>
@@ -188,7 +191,7 @@ function RequestCard({ r, expanded, onToggle, canDecide, canWithdraw, showEntity
       {expanded && (
         <div className="space-y-4 border-t border-neutral-100 px-4 py-4 text-sm">
           <ChangeTable before={r.before} after={r.after} />
-          {r.error && <p className="rounded bg-red-50 px-3 py-2 text-red-700">⚠ {r.error}</p>}
+          {r.error && <p className="rounded bg-red-50 px-3 py-2 text-red-700">⚠ {tr(r.error)}</p>}
           <Flow r={r} />
           {r.earlier.length > 0 && (
             <section>
@@ -197,10 +200,10 @@ function RequestCard({ r, expanded, onToggle, canDecide, canWithdraw, showEntity
                 {r.earlier.map((e) => (
                   <li key={e.id} className="flex items-center gap-3 px-3 py-2">
                     <span className="font-mono text-xs text-neutral-400">#{e.id}</span>
-                    <span className="min-w-0 flex-1 truncate">{e.title}</span>
+                    <span className="min-w-0 flex-1 truncate">{tr(e.title)}</span>
                     <span className="text-xs text-neutral-500">
-                      {e.requestedByName}, {when(e.requestedAt)}
-                      {e.decidedByName && <> → {e.decidedByName}, {when(e.decidedAt)}</>}
+                      {e.requestedByName}, {when(e.requestedAt, locale)}
+                      {e.decidedByName && <> → {e.decidedByName}, {when(e.decidedAt, locale)}</>}
                       {e.decisionNote && <> — “{e.decisionNote}”</>}
                     </span>
                     <StatusChip status={e.status} />
@@ -214,9 +217,9 @@ function RequestCard({ r, expanded, onToggle, canDecide, canWithdraw, showEntity
             <div className="space-y-2 rounded-md bg-neutral-50 p-3">
               {canDecide && (
                 <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={500} data-testid="ap-note"
-                  placeholder="Note (needed when rejecting)" className="w-full rounded-md border border-neutral-300 px-3 py-2" />
+                  placeholder={tr("Note (needed when rejecting)")} className="w-full rounded-md border border-neutral-300 px-3 py-2" />
               )}
-              {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-red-700">{err}</p>}
+              {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-red-700">{tr(err)}</p>}
               <div className="flex flex-wrap gap-2">
                 {canDecide && (
                   <>
@@ -247,7 +250,8 @@ function RequestCard({ r, expanded, onToggle, canDecide, canWithdraw, showEntity
 
 /** Field by field: what it is now, what it will be. Changed fields are highlighted. */
 function ChangeTable({ before: b, after: a }: { before: SnapshotRows | null; after: SnapshotRows | null }) {
-  const { t } = useI18n();
+  const { t, tr } = useI18n();
+  const value = (v: SnapshotRows[number][1] | undefined) => tr(show(v));
   const before = b && new Map(b);
   const after = a && new Map(a);
   const fields = [...new Set([...(b ?? []), ...(a ?? [])].map(([k]) => k))];
@@ -258,7 +262,7 @@ function ChangeTable({ before: b, after: a }: { before: SnapshotRows | null; aft
         <tr>
           <th className="w-1/4 px-3 py-1.5 font-semibold" />
           <th className="px-3 py-1.5 font-semibold">{before ? t("apNow") : ""}</th>
-          <th className="px-3 py-1.5 font-semibold">{after ? t("apProposed") : "Removed"}</th>
+          <th className="px-3 py-1.5 font-semibold">{after ? t("apProposed") : tr("Removed")}</th>
         </tr>
       </thead>
       <tbody>
@@ -266,9 +270,9 @@ function ChangeTable({ before: b, after: a }: { before: SnapshotRows | null; aft
           const changed = before && after ? show(before.get(f)) !== show(after.get(f)) : true;
           return (
             <tr key={f} className={`border-t border-neutral-100 ${changed ? "bg-amber-50" : ""}`}>
-              <td className="px-3 py-1.5 text-neutral-500">{f}</td>
-              <td className={`break-words px-3 py-1.5 ${changed && after ? "text-neutral-500 line-through decoration-neutral-400" : ""}`}>{before ? show(before.get(f)) : ""}</td>
-              <td className={`break-words px-3 py-1.5 ${changed ? "font-semibold text-neutral-900" : ""}`}>{after ? show(after.get(f)) : ""}</td>
+              <td className="px-3 py-1.5 text-neutral-500">{tr(f)}</td>
+              <td className={`break-words px-3 py-1.5 ${changed && after ? "text-neutral-500 line-through decoration-neutral-400" : ""}`}>{before ? value(before.get(f)) : ""}</td>
+              <td className={`break-words px-3 py-1.5 ${changed ? "font-semibold text-neutral-900" : ""}`}>{after ? value(after.get(f)) : ""}</td>
             </tr>
           );
         })}
@@ -279,7 +283,7 @@ function ChangeTable({ before: b, after: a }: { before: SnapshotRows | null; aft
 
 /** The approval flow: requested → (waiting for the Executive Officer) → approved / rejected. */
 function Flow({ r }: { r: ApprovalDTO }) {
-  const { t } = useI18n();
+  const { t, tr, locale } = useI18n();
   const dot = { submitted: "bg-sky-500", approved: "bg-emerald-600", rejected: "bg-red-600", withdrawn: "bg-neutral-400", failed: "bg-red-600" } as const;
   return (
     <section>
@@ -289,16 +293,16 @@ function Flow({ r }: { r: ApprovalDTO }) {
           <li key={i} className="relative">
             <span className={`absolute -left-[27px] top-1 h-3 w-3 rounded-full ring-2 ring-white ${dot[e.step]}`} />
             <div>
-              <b>{STEP_TEXT[e.step]}</b> by {e.byName} <span className="text-neutral-500">({e.byRole})</span>
-              <span className="text-xs text-neutral-500"> · {when(e.at)}</span>
+              {fillNodes(tr("{step} by {name}"), { step: <b>{tr(STEP_TEXT[e.step])}</b>, name: e.byName })} <span className="text-neutral-500">({tr(e.byRole)})</span>
+              <span className="text-xs text-neutral-500"> · {when(e.at, locale)}</span>
             </div>
-            {e.note && <div className="text-neutral-700">“{e.note}”</div>}
+            {e.note && <div className="text-neutral-700">“{tr(e.note)}”</div>}
           </li>
         ))}
         {(r.status === "pending" || r.status === "applying") && (
           <li className="relative text-amber-800">
             <span className="absolute -left-[27px] top-1 h-3 w-3 animate-pulse rounded-full bg-amber-400 ring-2 ring-white" />
-            Waiting for the Executive Officer (final approval)
+            {tr("Waiting for the Executive Officer (final approval)")}
           </li>
         )}
       </ol>

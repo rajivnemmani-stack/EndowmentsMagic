@@ -5,6 +5,7 @@ import type { Actor } from "@/modules/identity";
 import { ApiError, type Executor, getDb, optionalText } from "@/modules/platform";
 import { todayIST, isDay } from "@/modules/platform/client";
 import { CHART } from "./chart-of-accounts";
+import { organizations } from "@/modules/platform/schema";
 import { accounts, periodLocks, voucherLines } from "./schema";
 import type { AccountDTO } from "./types";
 
@@ -12,9 +13,17 @@ import type { AccountDTO } from "./types";
 
 /** Seed the default chart for an entity; accounts added in later releases appear for old entities. */
 export async function ensureChart(db: Executor, orgId: number): Promise<void> {
+  // temples keep the temple wording; other businesses get plain names (only when an account is first added)
+  const [org] = await db.select({ orgType: organizations.orgType }).from(organizations).where(eq(organizations.id, orgId));
+  const temple = (org?.orgType ?? "temple") === "temple";
   await db
     .insert(accounts)
-    .values(CHART.map((c) => ({ orgId, code: c.code, name: c.name, nameLocal: c.nameLocal, type: c.type, groupName: c.group, isCash: !!c.isCash, systemKey: c.key ?? null })))
+    .values(
+      CHART.map((c) => {
+        const words = !temple && c.business ? c.business : c;
+        return { orgId, code: c.code, name: words.name, nameLocal: words.nameLocal, type: c.type, groupName: c.group, isCash: !!c.isCash, systemKey: c.key ?? null };
+      }),
+    )
     .onConflictDoNothing();
 }
 

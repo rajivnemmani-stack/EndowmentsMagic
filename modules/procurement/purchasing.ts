@@ -362,13 +362,14 @@ async function recordReceipt(
   },
 ) {
   const types = new Map((await itemFacts(tx, me.orgId, { ids: r.lines.map((l) => l.itemId) })).map((t) => [t.id, t.type]));
-  const value = { raw: 0, packing: 0 };
+  const value = { raw: 0, packing: 0, goods: 0 };
+  const part = (id: number) => ({ packing_material: "packing", finished_good: "goods" } as const)[types.get(id) as "packing_material" | "finished_good"] ?? "raw";
   for (const l of r.lines) {
     const lot = await stockIn(tx, me, { itemId: l.itemId, qty: l.qty, date: r.date, doc: r.grnNo, note: r.note, lotNo: l.lotNo, expiryDate: l.expiryDate ?? null, unitCost: l.rate });
     await tx.insert(grnLines).values({ grnId: r.grnId, poLineId: l.poLineId, itemId: l.itemId, qty: String(q3(l.qty)), rate: l.rate === null ? null : String(l.rate), lotId: lot.lotId });
-    if (l.rate !== null) value[types.get(l.itemId) === "packing_material" ? "packing" : "raw"] += l.qty * l.rate;
+    if (l.rate !== null) value[part(l.itemId)] += l.qty * l.rate;
   }
-  await publish(tx, me, { type: "procurement.goods_received", date: r.date, ref: r.grnNo, from: r.from, value: { raw: r2(value.raw), packing: r2(value.packing) } });
+  await publish(tx, me, { type: "procurement.goods_received", date: r.date, ref: r.grnNo, from: r.from, value: { raw: r2(value.raw), packing: r2(value.packing), goods: r2(value.goods) } });
 }
 
 /** Past donors (latest details per mobile / name), for type-ahead on the receipt form. */

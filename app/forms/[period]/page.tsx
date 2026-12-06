@@ -6,6 +6,7 @@ import { encodeFormQr, paginate, PaperFormPage, PRINT_CSS } from "@/modules/capt
 import { currentActor } from "@/modules/identity";
 import { getOrCreateSheet } from "@/modules/planning";
 import { isPeriod } from "@/modules/planning/client";
+import { T } from "@/modules/platform/client";
 import { PrintToolbar } from "@/app/forms/[period]/print-toolbar";
 
 const TITLE_LOCAL: Record<string, string> = { te: "అమ్మకాల అంచనా" };
@@ -25,7 +26,7 @@ async function FormPages({ params }: { params: Promise<{ period: string }> }) {
   if (!isPeriod(period)) notFound();
   const me = await currentActor();
   if (!me) redirect(`/login?next=/forms/${period}`);
-  if (!me.permissions.has("projections.view")) return <p className="p-8 text-center">Your role does not allow printing projection forms.</p>;
+  if (!me.permissions.has("projections.view")) return <p className="p-8 text-center"><T>Your role does not allow printing projection forms.</T></p>;
   const { org, units, items, sheet } = await getOrCreateSheet(me, period);
   const pages = paginate(items);
   const month = monthLabel(period, org.localLanguage);
@@ -66,7 +67,7 @@ export default function FormPage({ params }: PageProps<"/forms/[period]">) {
   return (
     <main className="print-root">
       <style>{PRINT_CSS}</style>
-      <Suspense fallback={<p className="p-8 text-center">Preparing form…</p>}>
+      <Suspense fallback={<p className="p-8 text-center"><T>Preparing form…</T></p>}>
         <FormPages params={params} />
       </Suspense>
     </main>

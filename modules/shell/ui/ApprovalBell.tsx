@@ -11,7 +11,7 @@ import { useDismiss } from "./useDismiss";
  * their own requests they haven't seen. The red number is "needs your attention".
  */
 export function ApprovalBell() {
-  const { t } = useI18n();
+  const { t, tr, locale } = useI18n();
   const { me, can } = useSession();
   const s = useApprovalSummary(!!me);
   const [open, setOpen] = useState(false);
@@ -40,21 +40,21 @@ export function ApprovalBell() {
         <div role="menu" className="absolute right-0 top-9 z-50 w-96 overflow-hidden rounded-md border border-neutral-200 bg-white text-sm text-neutral-800 shadow-lg">
           {decider && (
             <div className="border-b border-neutral-100 px-3 py-2 font-semibold">
-              {s?.toDecide ? `${s.toDecide} request${s.toDecide === 1 ? "" : "s"} waiting for your approval` : "Nothing waiting for your approval"}
+              {s?.toDecide ? (s.toDecide === 1 ? tr("1 request waiting for your approval") : tr("{n} requests waiting for your approval", { n: s.toDecide })) : tr("Nothing waiting for your approval")}
             </div>
           )}
           {!decider && (
             <div className="border-b border-neutral-100 px-3 py-2">
-              <b>{t("apMine")}</b>: {s?.waiting ?? 0} waiting{s?.decided ? `, ${s.decided} decided (new)` : ""}
+              <b>{t("apMine")}</b>: {tr("{n} waiting", { n: s?.waiting ?? 0 })}{s?.decided ? `, ${tr("{n} decided (new)", { n: s.decided })}` : ""}
             </div>
           )}
           {s?.latest.map((l) => (
             <Link key={l.id} role="menuitem" href={`/approvals?box=${decider ? "todo" : "mine"}&open=${l.id}`} onClick={close}
               className="block border-b border-neutral-50 px-3 py-2 hover:bg-orange-50">
-              <span className="block truncate">{l.title}</span>
+              <span className="block truncate">{tr(l.title)}</span>
               <span className="block text-xs text-neutral-500">
-                #{l.id} · {l.requestedByName} · {formatDateTime(l.requestedAt)}
-                {me.entities.length > 1 && <> · {l.entityName}</>}
+                #{l.id} · {l.requestedByName} · {formatDateTime(l.requestedAt, locale)}
+                {me.entities.length > 1 && <> · {tr(l.entityName)}</>}
                 {!decider && <> · {t(`st_${l.status}`)}</>}
               </span>
             </Link>

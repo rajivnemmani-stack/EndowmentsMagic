@@ -2,15 +2,17 @@
  * "Due life" of a bill: the agreed term, how many days are left (or how late it is), and its
  * aging bucket — the standard receivables / payables aging used in follow-ups.
  */
+import { msg } from "@/modules/platform/client";
+
 export type AgeBucket = "not_due" | "due_soon" | "overdue_30" | "overdue_60" | "overdue_90" | "overdue_90_plus";
 
 export const AGE_BUCKETS: { key: AgeBucket; label: string }[] = [
-  { key: "not_due", label: "Not yet due" },
-  { key: "due_soon", label: "Due in 7 days" },
-  { key: "overdue_30", label: "1–30 days late" },
-  { key: "overdue_60", label: "31–60 days late" },
-  { key: "overdue_90", label: "61–90 days late" },
-  { key: "overdue_90_plus", label: "Over 90 days late" },
+  { key: "not_due", label: msg("Not yet due") },
+  { key: "due_soon", label: msg("Due in 7 days") },
+  { key: "overdue_30", label: msg("1–30 days late") },
+  { key: "overdue_60", label: msg("31–60 days late") },
+  { key: "overdue_90", label: msg("61–90 days late") },
+  { key: "overdue_90_plus", label: msg("Over 90 days late") },
 ];
 
 /** days from a to b (ISO dates, whole days) */

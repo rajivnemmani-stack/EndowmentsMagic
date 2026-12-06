@@ -139,6 +139,7 @@ export async function closeDay(tx: Tx, me: Actor, date: string): Promise<{ docNo
     doc: d.docNo,
     note: "Daily sales",
     shortageHint: "Record the production first, then close the day.",
+    reason: "sale",
   });
   await tx.update(salesDays).set({ status: "closed", closedBy: me.username, closedAt: sql`now()`, updatedAt: sql`now()` }).where(eq(salesDays.id, d.id));
   const amount = r2(lines.reduce((s, l) => s + Number(l.qty) * Number(l.rate ?? 0), 0));
@@ -152,7 +153,7 @@ export async function reopenDay(tx: Tx, me: Actor, date: string): Promise<{ stat
   if (!d) throw new ApiError(404, "not_found", "No sales for this day");
   if (d.status === "open") return { status: "open" };
   const attempt = d.reopenCount + 1;
-  await putBack(tx, me, { doc: d.docNo, attempt, date, note: "Daily sales reopened — stock put back" });
+  await putBack(tx, me, { doc: d.docNo, attempt, date, note: "Daily sales reopened — stock put back", reason: "sale" });
   await tx.update(salesDays).set({ status: "open", reopenCount: attempt, closedBy: null, closedAt: null, updatedBy: me.username, updatedAt: sql`now()` }).where(eq(salesDays.id, d.id));
   await publish(tx, me, { type: "sales.day_reopened", ref: d.docNo });
   return { status: "open" };

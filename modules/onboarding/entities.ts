@@ -29,7 +29,8 @@ export async function createEntity(a: Actor, input: z.infer<typeof EntityInput>)
   return db.transaction(async (tx) => {
     const [dup] = await tx.select({ id: organizations.id }).from(organizations).where(sql`lower(${organizations.name}) = lower(${input.name})`);
     if (dup) throw new ApiError(409, "duplicate", "An entity with this name already exists");
-    const org = await provisionEntity(tx, { name: input.name, nameLocal: input.nameLocal, orgType: input.orgType, localLanguage: input.localLanguage, createdBy: a.username });
+    // a new entity belongs to the business the creator is working in
+    const org = await provisionEntity(tx, { tenantId: a.tenant.id, name: input.name, nameLocal: input.nameLocal, orgType: input.orgType, localLanguage: input.localLanguage, createdBy: a.username });
     await grantRole(tx, a.id, org.id, "admin");
     if (input.copyFromActive) {
       const suppliers = await copySuppliers(tx, a.orgId, org.id, a.username);

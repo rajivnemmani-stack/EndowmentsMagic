@@ -40,3 +40,14 @@ export function assertSameOrigin(req: Request) {
 export type Ctx = { params: Promise<Record<string, string>> };
 
 export const NO_PARAMS: Ctx = { params: Promise.resolve({}) };
+
+/**
+ * Where links in emails point: APP_URL (required in production, so a forged Host header can never
+ * steer a reset link elsewhere), or in development the address this request came to.
+ */
+export function appOrigin(req: Request): string {
+  const configured = process.env.APP_URL?.trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production") throw new ApiError(500, "no_app_url", "Set APP_URL (the address people open the app at) so emailed links point to it");
+  return new URL(req.url).origin;
+}

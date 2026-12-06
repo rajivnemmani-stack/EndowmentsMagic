@@ -13,15 +13,18 @@ interface ChartRow {
   group: string;
   isCash?: boolean;
   key?: string;
+  /** wording for businesses that are not temples (shops, traders…) */
+  business?: { name: string; nameLocal: string };
 }
 
 export const CHART: ChartRow[] = [
   // assets
-  { code: "1101", name: "Cash at prasadam counter", nameLocal: "ప్రసాదం కౌంటర్ నగదు", type: "asset", group: "Cash & bank", isCash: true, key: "cash_counter" },
+  { code: "1101", name: "Cash at prasadam counter", nameLocal: "ప్రసాదం కౌంటర్ నగదు", type: "asset", group: "Cash & bank", isCash: true, key: "cash_counter", business: { name: "Cash in hand", nameLocal: "చేతిలో నగదు" } },
   { code: "1102", name: "Cash in office", nameLocal: "కార్యాలయ నగదు", type: "asset", group: "Cash & bank", isCash: true, key: "cash_office" },
   { code: "1111", name: "Bank account", nameLocal: "బ్యాంకు ఖాతా", type: "asset", group: "Cash & bank", isCash: true, key: "bank" },
   { code: "1201", name: "Stock: raw materials", nameLocal: "ముడి సరుకుల నిల్వ", type: "asset", group: "Stock", key: "stock_raw" },
   { code: "1202", name: "Stock: packing materials", nameLocal: "ప్యాకింగ్ సామగ్రి నిల్వ", type: "asset", group: "Stock", key: "stock_packing" },
+  { code: "1203", name: "Stock: goods for sale", nameLocal: "అమ్మకానికి సరుకుల నిల్వ", type: "asset", group: "Stock", key: "stock_goods" },
   { code: "1301", name: "Advances to vendors", nameLocal: "సరఫరాదారులకు అడ్వాన్సులు", type: "asset", group: "Advances & deposits" },
   { code: "1302", name: "Deposits", nameLocal: "డిపాజిట్లు", type: "asset", group: "Advances & deposits" },
   { code: "1401", name: "Sundry debtors (clients)", nameLocal: "ఖాతాదారుల నుండి రావలసినవి", type: "asset", group: "Receivables", key: "debtors" },
@@ -34,7 +37,7 @@ export const CHART: ChartRow[] = [
   { code: "3201", name: "Corpus / endowment fund", nameLocal: "మూల నిధి", type: "fund", group: "Funds", key: "corpus" },
   { code: "3901", name: "Opening balance difference", nameLocal: "ప్రారంభ నిల్వ తేడా", type: "fund", group: "Funds", key: "opening_diff" },
   // income
-  { code: "4101", name: "Prasadam sales", nameLocal: "ప్రసాదం అమ్మకాలు", type: "income", group: "Income", key: "sales" },
+  { code: "4101", name: "Prasadam sales", nameLocal: "ప్రసాదం అమ్మకాలు", type: "income", group: "Income", key: "sales", business: { name: "Sales", nameLocal: "అమ్మకాలు" } },
   { code: "4201", name: "Hundi collections", nameLocal: "హుండీ ఆదాయం", type: "income", group: "Income", key: "hundi" },
   { code: "4301", name: "Donations (cash / bank)", nameLocal: "విరాళాలు", type: "income", group: "Income", key: "donations" },
   { code: "4302", name: "Donations in kind", nameLocal: "వస్తు రూపంలో విరాళాలు", type: "income", group: "Income", key: "donations_kind" },
@@ -43,6 +46,7 @@ export const CHART: ChartRow[] = [
   { code: "4601", name: "Rent received", nameLocal: "అద్దె ఆదాయం", type: "income", group: "Income" },
   { code: "4901", name: "Other income", nameLocal: "ఇతర ఆదాయం", type: "income", group: "Income" },
   // expenses
+  { code: "5001", name: "Cost of goods sold", nameLocal: "అమ్మిన సరుకుల ఖర్చు", type: "expense", group: "Expenditure", key: "cogs" },
   { code: "5101", name: "Materials consumed", nameLocal: "వినియోగించిన సరుకులు", type: "expense", group: "Expenditure", key: "consumed" },
   { code: "5102", name: "Expired / wasted stock", nameLocal: "గడువు ముగిసిన / వృథా నిల్వ", type: "expense", group: "Expenditure", key: "wastage" },
   { code: "5103", name: "Stock count differences", nameLocal: "నిల్వ లెక్కింపు తేడాలు", type: "expense", group: "Expenditure", key: "stock_diff" },

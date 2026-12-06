@@ -94,7 +94,8 @@ export async function submit<P>(me: Actor, action: Action<P>, payload: P, opts: 
   const out = await replayable(me, opts.key ?? null, `approval:${action.code}`, async () => {
     const described = await action.describe(me, payload);
     if (described.ref) await assertNoOpenRequest(me.orgId, described.ref);
-    if (me.permissions.has(DECIDE)) {
+    // the final authority's own changes, and every change in a business without approvals, apply at once (still recorded)
+    if (me.permissions.has(DECIDE) || !me.tenant.modules.includes("approvals")) {
       const result = await action.apply(me, payload);
       await record(me, action, payload, described, reason, "approved");
       return { done: true as const, result };

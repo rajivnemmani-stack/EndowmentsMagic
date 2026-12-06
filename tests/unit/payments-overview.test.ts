@@ -4,7 +4,7 @@ import { paymentsOverview } from "@/modules/payments/client";
 type D = Parameters<typeof paymentsOverview>[0][number];
 const due = (o: Partial<D>): D => ({
   id: 1, direction: "receive", docNo: "DR-1", partyId: 1, partyName: "A", partyPhone: null, billNo: null, description: "x",
-  billDate: "2026-11-01", dueDate: "2026-12-31", amount: 100, paid: 0, balance: 100, status: "open", accountName: null, voucherNo: null,
+  billDate: "2026-11-01", dueDate: "2026-12-31", amount: 100, paid: 0, balance: 100, status: "open", sourceRef: null, promisedOn: null, reminderCount: 0, lastRemindedAt: null, accountName: null, voucherNo: null,
   createdBy: "u", createdAt: "", updatedBy: "u", updatedAt: "", payments: [], ...o,
 });
 

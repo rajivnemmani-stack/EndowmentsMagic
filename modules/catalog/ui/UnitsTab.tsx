@@ -11,7 +11,7 @@ const input = "w-full rounded border border-neutral-300 px-2 py-1 text-sm";
 
 /** Units of measure: inline-editable rows; each row saves on its own. */
 export function UnitsTab({ data, setData, readOnly }: { data: Masters; setData: React.Dispatch<React.SetStateAction<Masters | null>>; readOnly: boolean }) {
-  const { t, langName } = useI18n();
+  const { t, tr, langName } = useI18n();
   const [err, setErr] = useState<string | null>(null);
   const local = data.org.localLanguage;
 
@@ -32,7 +32,7 @@ export function UnitsTab({ data, setData, readOnly }: { data: Masters; setData: 
       return true;
     } catch (e) {
       if (sentForApproval(e)) return true;
-      setErr(errorText(e));
+      setErr(tr(errorText(e)));
       return false;
     }
   }
@@ -63,7 +63,7 @@ export function UnitsTab({ data, setData, readOnly }: { data: Masters; setData: 
 }
 
 function UnitRow({ initial, local, isNew, onSave }: { initial: Draft; local: boolean; isNew?: boolean; onSave: (d: Draft) => Promise<boolean> }) {
-  const { t } = useI18n();
+  const { t, tr } = useI18n();
   const [d, setD] = useState<Draft>(initial);
   const dirty = JSON.stringify(d) !== JSON.stringify(initial);
   const submit = async (e: React.FormEvent) => {
@@ -77,7 +77,7 @@ function UnitRow({ initial, local, isNew, onSave }: { initial: Draft; local: boo
       <td className={cell}>
         <form id={form} onSubmit={submit} />
         <input form={form} value={d.code} onChange={(e) => setD({ ...d, code: e.target.value.toLowerCase() })}
-          placeholder={isNew ? "box" : ""} className={`${input} font-mono`} maxLength={16} aria-label={t("code")} />
+          placeholder={isNew ? tr("box") : ""} className={`${input} font-mono`} maxLength={16} aria-label={t("code")} />
       </td>
       <td className={cell}>
         <input form={form} value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })}

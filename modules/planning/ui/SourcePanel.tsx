@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { itemNames, useI18n, useObjectUrl } from "@/modules/platform/client";
-import { type LoadedPhoto, loadPhoto, type OcrRow, photoToDataUrl, photoToJpeg, readPrintedForm } from "@/modules/capture/client";
+import { type LoadedPhoto, loadPhoto, type OcrRow, ocrReason, photoToDataUrl, photoToJpeg, readPrintedForm } from "@/modules/capture/client";
 import type { ItemDTO } from "@/modules/catalog/client";
 import type { SheetDTO } from "../types";
 
@@ -24,7 +24,7 @@ type Status =
 /** Left panel: the photographed paper sheet, a zoom/pan viewer, and the read buttons.
  *  Mount with key={sheet.id} so switching months starts fresh. */
 export function SourcePanel({ sheet, items, readOnly, collapsed, onToggle, onImport, onImageChange }: Props) {
-  const { t, lang } = useI18n();
+  const { t, tr, lang } = useI18n();
   const [photo, setPhoto] = useState<LoadedPhoto | null>(null);
   // the stored photo (server) until a new one is chosen here (blob:, released when replaced / closed)
   const [stored, setStored] = useState<string | null>(() =>
@@ -48,7 +48,7 @@ export function SourcePanel({ sheet, items, readOnly, collapsed, onToggle, onImp
   async function takeFile(file: File | undefined) {
     if (!file || readOnly) return;
     if (!file.type.startsWith("image/")) {
-      setStatus({ kind: "error", msg: "Images only (JPG / PNG)" });
+      setStatus({ kind: "error", msg: tr("Images only (JPG / PNG)") });
       return;
     }
     setStatus({ kind: "busy" });
@@ -67,7 +67,7 @@ export function SourcePanel({ sheet, items, readOnly, collapsed, onToggle, onImp
       setStatus({ kind: "idle" });
       await readForm(p);
     } catch (e) {
-      setStatus({ kind: "error", msg: e instanceof Error ? e.message : String(e) });
+      setStatus({ kind: "error", msg: e instanceof Error ? tr(e.message) : String(e) });
     }
   }
 
@@ -115,10 +115,10 @@ export function SourcePanel({ sheet, items, readOnly, collapsed, onToggle, onImp
         kind: "done",
         n: res.rows.length,
         r: res.rows.filter((r) => r.needsReview).length,
-        issues: res.issues.map((i) => `${nameOf(i.itemId)}: “${i.read}” (${i.reason})`),
+        issues: res.issues.map((i) => `${nameOf(i.itemId)}: “${i.read}” (${ocrReason(i.reason, lang, tr)})`),
       });
     } catch (e) {
-      setStatus({ kind: "error", msg: e instanceof Error ? e.message : String(e) });
+      setStatus({ kind: "error", msg: e instanceof Error ? tr(e.message) : String(e) });
     }
   }
 
@@ -136,7 +136,7 @@ export function SourcePanel({ sheet, items, readOnly, collapsed, onToggle, onImp
       if (!res.ok) {
         setStatus({
           kind: "error",
-          msg: body.error === "ai_not_configured" ? t("aiNotConfigured") : t("aiFailed", { msg: body.message ?? res.status }),
+          msg: body.error === "ai_not_configured" ? t("aiNotConfigured") : t("aiFailed", { msg: body.message ? tr(body.message) : res.status }),
         });
         return;
       }
@@ -146,11 +146,11 @@ export function SourcePanel({ sheet, items, readOnly, collapsed, onToggle, onImp
         n: body.rows.length,
         r: body.rows.length,
         issues: (body.issues as { text: string; read: string; reason: string }[]).map(
-          (i) => `${i.text}: “${i.read}” (${i.reason})`,
+          (i) => `${i.text}: “${i.read}” (${ocrReason(i.reason, lang, tr)})`,
         ),
       });
     } catch (e) {
-      setStatus({ kind: "error", msg: t("aiFailed", { msg: e instanceof Error ? e.message : String(e) }) });
+      setStatus({ kind: "error", msg: t("aiFailed", { msg: e instanceof Error ? tr(e.message) : String(e) }) });
     }
   }
 
@@ -212,7 +212,7 @@ export function SourcePanel({ sheet, items, readOnly, collapsed, onToggle, onImp
               className="rounded border border-neutral-300 px-3 py-1.5 text-neutral-700 hover:bg-neutral-50 disabled:opacity-50">
               {t("browse")}
             </button>
-            {!readOnly && <p className="text-xs text-neutral-400">Photo on WhatsApp? Right-click it → Copy image, then press Ctrl+V here.</p>}
+            {!readOnly && <p className="text-xs text-neutral-400">{tr("Photo on WhatsApp? Right-click it → Copy image, then press Ctrl+V here.")}</p>}
           </div>
         )}
         <input

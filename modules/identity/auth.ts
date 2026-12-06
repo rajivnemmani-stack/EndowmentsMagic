@@ -3,10 +3,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { ApiError, getDb, getOrg } from "@/modules/platform";
-import { organizations } from "@/modules/platform/schema";
+import { phoneKey } from "@/modules/platform/client";
+import { organizations, tenants } from "@/modules/platform/schema";
 import { roles, sessions, userAccess, users } from "./schema";
 import { hashPassword, passwordProblem, verifyPassword } from "./password";
 import { isPermission, type Permission } from "./permissions";
+import { permissionsFor } from "./plans";
 import type { MeDTO } from "./types";
 
 /**
@@ -39,8 +41,17 @@ export interface Actor {
   id: number;
   /** the active entity: every query and write is scoped to it */
   orgId: number;
-  /** all entities this person may work in, with their role there */
+  /** the business (tenant) of the active entity, its plan and modules */
+  tenant: { id: number; name: string; plan: string; modules: string[]; suspended: boolean };
+  /** the entities of the active business this person may work in, with their role there (already limited to the plan) */
   entities: { id: number; name: string; role: string; permissions: Permission[] }[];
+  /** businesses this person can open (more than one only for platform operators and shared staff) */
+  tenants: { id: number; name: string; entityId: number }[];
+  /** runs the platform: creates businesses and sets their modules */
+  isPlatformAdmin: boolean;
+  email: string | null;
+  /** mobile number on file (WhatsApp from it acts as this person) */
+  phone: string | null;
   username: string;
   displayName: string;
   role: { id: number; code: string; name: string };
@@ -50,37 +61,100 @@ export interface Actor {
   viaSession: boolean;
 }
 
-const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 type UserRow = typeof users.$inferSelect;
 
 /** Build the actor for a user: their entities, the active one (cookie), and their role there. */
 async function resolveActor(u: UserRow, viaSession: boolean): Promise<Actor | null> {
+  // a replayed offline action names the entity it was done in; it must land there or nowhere
+  const pinned = (await headers()).get("x-tp-entity");
+  const wanted = Number(pinned ?? (await cookies()).get(ENTITY_COOKIE)?.value);
+  return buildActor(u, viaSession, wanted, pinned);
+}
+
+/**
+ * The same person acting outside a browser (a WhatsApp message they sent), in one entity, with
+ * exactly the permissions they would have on screen there. Null if they can't work in it.
+ */
+export async function actorFor(userId: number, orgId: number): Promise<Actor | null> {
+  const db = await getDb();
+  const [u] = await db.select().from(users).where(and(eq(users.id, userId), eq(users.active, true)));
+  if (!u) return null;
+  const a = await buildActor(u, false, orgId, null);
+  return a && a.orgId === orgId ? a : null;
+}
+
+/** Active users with this mobile number (last 10 digits), with the entities they can work in. */
+export async function usersByPhone(phone: string): Promise<{ userId: number; displayName: string; orgIds: number[] }[]> {
+  const key = phoneKey(phone);
+  if (!key) return [];
   const db = await getDb();
   const rows = await db
-    .select({ org: organizations, role: roles })
+    .select({ u: users, orgId: userAccess.orgId })
+    .from(users)
+    .innerJoin(userAccess, and(eq(userAccess.userId, users.id), eq(userAccess.active, true)))
+    .where(eq(users.active, true));
+  const out = new Map<number, { userId: number; displayName: string; orgIds: number[] }>();
+  for (const r of rows) {
+    if (phoneKey(r.u.phone) !== key) continue;
+    const e = out.get(r.u.id) ?? { userId: r.u.id, displayName: r.u.displayName, orgIds: [] };
+    e.orgIds.push(r.orgId);
+    out.set(r.u.id, e);
+  }
+  return [...out.values()];
+}
+
+export async function userIdByUsername(username: string): Promise<number | null> {
+  const db = await getDb();
+  const [u] = await db.select({ id: users.id }).from(users).where(eq(users.username, username));
+  return u?.id ?? null;
+}
+
+/** Users of an entity who have a mobile number on file. */
+export async function usersWithPhone(orgId: number): Promise<{ userId: number; phone: string }[]> {
+  const db = await getDb();
+  const rows = await db
+    .select({ id: users.id, phone: users.phone })
+    .from(users)
+    .innerJoin(userAccess, and(eq(userAccess.userId, users.id), eq(userAccess.active, true), eq(userAccess.orgId, orgId)))
+    .where(eq(users.active, true));
+  return rows.filter((r): r is { id: number; phone: string } => !!phoneKey(r.phone)).map((r) => ({ userId: r.id, phone: r.phone }));
+}
+
+async function buildActor(u: UserRow, viaSession: boolean, wanted: number, pinned: string | null): Promise<Actor | null> {
+  const db = await getDb();
+  const all = await db
+    .select({ org: organizations, role: roles, tenant: tenants })
     .from(userAccess)
     .innerJoin(organizations, eq(organizations.id, userAccess.orgId))
+    .innerJoin(tenants, eq(tenants.id, organizations.tenantId))
     .innerJoin(roles, eq(roles.id, userAccess.roleId))
     .where(and(eq(userAccess.userId, u.id), eq(userAccess.active, true)))
     .orderBy(asc(organizations.id));
-  if (!rows.length) return null;
-  // a replayed offline action names the entity it was done in; it must land there or nowhere
-  const pinned = (await headers()).get("x-tp-entity");
-  if (pinned) {
-    const r = rows.find((x) => String(x.org.id) === pinned);
-    if (!r) throw new ApiError(403, "forbidden", "You no longer have access to the entity this was entered in");
-  }
-  const wanted = Number(pinned ?? (await cookies()).get(ENTITY_COOKIE)?.value);
-  const active = rows.find((r) => r.org.id === wanted) ?? rows.find((r) => r.org.id === u.orgId) ?? rows[0];
+  if (!all.length) return null;
+  if (pinned && !all.some((x) => String(x.org.id) === pinned)) throw new ApiError(403, "forbidden", "You no longer have access to the entity this was entered in");
+  const active = all.find((r) => r.org.id === wanted) ?? all.find((r) => r.org.id === u.orgId) ?? all[0];
+  // only the active business is visible; its plan limits what any role can do there
+  const t = active.tenant;
+  const rows = all.filter((r) => r.tenant.id === t.id);
+  const allowed = t.status === "active" ? permissionsFor(t.modules ?? []) : new Set<Permission>();
+  const within = (perms: string[]) => perms.filter(isPermission).filter((p) => allowed.has(p));
+  const tenantList = new Map<number, { id: number; name: string; entityId: number }>();
+  for (const r of all) if (!tenantList.has(r.tenant.id)) tenantList.set(r.tenant.id, { id: r.tenant.id, name: r.tenant.name, entityId: r.org.id });
   return {
     id: u.id,
     orgId: active.org.id,
-    entities: rows.map((r) => ({ id: r.org.id, name: r.org.name, role: r.role.name, permissions: r.role.permissions.filter(isPermission) })),
+    tenant: { id: t.id, name: t.name, plan: t.plan, modules: t.modules ?? [], suspended: t.status !== "active" },
+    entities: rows.map((r) => ({ id: r.org.id, name: r.org.name, role: r.role.name, permissions: within(r.role.permissions) })),
+    tenants: [...tenantList.values()],
+    isPlatformAdmin: u.isPlatformAdmin,
+    email: u.email,
+    phone: u.phone,
     username: u.username,
     displayName: u.displayName,
     role: { id: active.role.id, code: active.role.code, name: active.role.name },
-    permissions: new Set(active.role.permissions.filter(isPermission)),
+    permissions: new Set(within(active.role.permissions)),
     mustChangePassword: u.mustChangePassword,
     viaSession,
   };
@@ -128,9 +202,14 @@ export function actorIn(a: Actor, orgId: number): Actor {
   return { ...a, orgId, role: { ...a.role, name: e.role }, permissions: new Set(e.permissions) };
 }
 
-/** Switch the active entity (must be one the user can access). */
+/** Switch the active entity: one of the active business, or the entry entity of another business the user can open. */
 export async function setEntity(a: Actor, orgId: number): Promise<void> {
-  if (!a.entities.some((e) => e.id === orgId)) throw new ApiError(403, "forbidden", "You don't have access to that entity");
+  if (!a.entities.some((e) => e.id === orgId) && !a.tenants.some((t) => t.entityId === orgId)) throw new ApiError(403, "forbidden", "You don't have access to that entity");
+  await rememberEntity(orgId);
+}
+
+/** The entity this browser works in from the next request on (access is checked on every request). */
+export async function rememberEntity(orgId: number): Promise<void> {
   (await cookies()).set(ENTITY_COOKIE, String(orgId), { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 365 * 86400 });
 }
 
@@ -162,6 +241,11 @@ export async function meDTO(a: Actor): Promise<MeDTO> {
     entity: (({ id, name, role }) => ({ id, name, role }))(a.entities.find((e) => e.id === a.orgId)!),
     entities: a.entities.map(({ id, name, role }) => ({ id, name, role })),
     org: await getOrg(a.orgId),
+    tenant: a.tenant,
+    tenants: a.tenants,
+    isPlatformAdmin: a.isPlatformAdmin,
+    email: a.email,
+    phone: a.phone,
   };
   if (!me.authRequired) {
     const db = await getDb();
@@ -177,7 +261,8 @@ export async function meDTO(a: Actor): Promise<MeDTO> {
   return me;
 }
 
-async function startSession(userId: number, userAgent: string | null) {
+/** Sign this person in on this browser (a new session cookie). */
+export async function startSession(userId: number, userAgent: string | null) {
   const db = await getDb();
   const token = randomBytes(32).toString("base64url");
   const expires = new Date(Date.now() + SESSION_DAYS * 86400_000);
@@ -191,12 +276,14 @@ async function startSession(userId: number, userAgent: string | null) {
   });
 }
 
+/** Sign in with a username or an email address. */
 export async function login(username: string, password: string, userAgent: string | null): Promise<void> {
   const db = await getDb();
+  const name = username.trim().toLowerCase();
   const [u] = await db
     .select()
     .from(users)
-    .where(eq(users.username, username.trim().toLowerCase()))
+    .where(name.includes("@") ? eq(users.email, name) : eq(users.username, name))
     .limit(1);
   const wrong = new ApiError(401, "bad_credentials", "Wrong username or password");
   if (!u) {

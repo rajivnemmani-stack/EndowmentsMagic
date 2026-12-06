@@ -54,7 +54,7 @@ export const ORG_PRESETS: Record<OrgType, Preset> = {
     appTitle: "Prasadam Projections",
   },
   retail: {
-    units: [...COMMON_UNITS, { code: "box", name: "Boxes", allowDecimal: false }],
+    units: [...COMMON_UNITS, { code: "box", name: "Boxes", nameLocal: "పెట్టె", allowDecimal: false }, { code: "doz", name: "Dozens", nameLocal: "డజను", allowDecimal: true }],
     categories: ["General"], rawCategories: ["General"], packingCategories: ["Packaging"], storages: COMMON_STORAGES,
   },
   restaurant: {

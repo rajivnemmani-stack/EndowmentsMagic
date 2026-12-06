@@ -38,6 +38,13 @@ export const dues = pgTable(
     accountId: integer("account_id").references(() => accounts.id),
     /** the entry that put it in the books */
     voucherId: integer("voucher_id").references(() => vouchers.id),
+    /** a customer bill (billing) this due is for: its entry was made by the bill */
+    sourceRef: varchar("source_ref", { length: 40 }),
+    /** the customer promised to pay on this day: no reminders before it */
+    promisedOn: date("promised_on"),
+    /** automatic reminders sent for this due, and when the last one went */
+    reminderCount: integer("reminder_count").notNull().default(0),
+    lastRemindedAt: timestamp("last_reminded_at", { withTimezone: true }),
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedBy: text("updated_by").notNull(),
@@ -74,4 +81,34 @@ export const duePayments = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("due_payments_due_idx").on(t.dueId), check("due_payment_positive", sql`${t.amount} > 0`)],
+);
+
+// ---------------- payment promises ----------------
+/**
+ * Every "I will pay on <day>" a customer gave (told to the owner, typed in the app, or written
+ * on WhatsApp). The open bills' promisedOn holds the latest one; this keeps them all, so the
+ * customer's reliability can be judged on promises kept and broken.
+ */
+export const duePromises = pgTable(
+  "due_promises",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id")
+      .notNull()
+      .references(() => organizations.id),
+    clientId: integer("client_id")
+      .notNull()
+      .references(() => clients.id),
+    /** the day they said they would pay */
+    promisedOn: date("promised_on").notNull(),
+    /** the day they said it */
+    madeOn: date("made_on").notNull(),
+    /** what they owed on the bills it covers when they said it */
+    owedThen: numeric("owed_then", { precision: 14, scale: 2 }).notNull(),
+    /** owner (WhatsApp from the owner), customer (WhatsApp from the customer), app */
+    source: varchar("source", { length: 12 }).notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("due_promises_client_idx").on(t.orgId, t.clientId, t.promisedOn)],
 );

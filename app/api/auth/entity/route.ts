@@ -6,4 +6,4 @@ import { guarded, setEntity } from "@/modules/identity";
 export const POST = guarded(null, async (req, me) => {
   const { orgId } = await body(req, z.object({ orgId: z.number().int().positive() }));
   await setEntity(me, orgId);
-});
+}, { allowSuspended: true });

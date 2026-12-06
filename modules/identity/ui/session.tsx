@@ -1,5 +1,5 @@
 "use client";
-import { ENTITY_KEY } from "@/modules/platform/client";
+import { ENTITY_KEY, fillNodes, useI18n } from "@/modules/platform/client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -14,6 +14,8 @@ interface Session {
   me: MeDTO | null;
   loading: boolean;
   can: (p: Permission) => boolean;
+  /** what the menu needs: permissions, the business's modules, platform operator or not */
+  viewer: { can: (p: Permission) => boolean; modules: string[]; isPlatformAdmin: boolean };
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
   switchTo: (username: string) => Promise<void>;
@@ -22,7 +24,7 @@ interface Session {
 }
 
 const Ctx = createContext<Session | null>(null);
-const PUBLIC_PATHS = ["/login"];
+const PUBLIC_PATHS = ["/login", "/forgot", "/reset", "/invite"];
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<MeDTO | null>(null);
@@ -76,7 +78,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const can = useCallback((p: Permission) => !!me?.permissions.includes(p), [me]);
-  const value = useMemo(() => ({ me, loading, can, refresh, logout, switchTo, switchEntity }), [me, loading, can, refresh, logout, switchTo, switchEntity]);
+  const viewer = useMemo(() => ({ can, modules: me?.tenant.modules ?? [], isPlatformAdmin: !!me?.isPlatformAdmin }), [can, me]);
+  const value = useMemo(() => ({ me, loading, can, viewer, refresh, logout, switchTo, switchEntity }), [me, loading, can, viewer, refresh, logout, switchTo, switchEntity]);
   return (
     <Ctx.Provider value={value}>
       {children}
@@ -109,15 +112,16 @@ export function useSession(): Session {
 /** Wrap a screen: waits for the session, then shows a friendly message if the role lacks `permission`. */
 export function RequirePermission({ permission, children }: { permission: Permission; children: ReactNode }) {
   const { me, loading, can } = useSession();
+  const { tr } = useI18n();
   if (loading || !me) return <div className="flex-1 bg-neutral-50" />;
   if (!can(permission))
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-neutral-50 text-center" data-testid="no-access">
-        <p className="text-lg font-semibold">You don&apos;t have access to this screen</p>
+        <p className="text-lg font-semibold">{tr("You don't have access to this screen")}</p>
         <p className="text-sm text-neutral-600">
-          Signed in as <b>{me.displayName}</b> ({me.role.name}). Ask an administrator if you need it.
+          {fillNodes(tr("Signed in as {name} ({role}). Ask an administrator if you need it."), { name: <b>{me.displayName}</b>, role: tr(me.role.name) })}
         </p>
-        <Link href="/" className="text-sm text-brand hover:underline">Go to home</Link>
+        <Link href="/" className="text-sm text-brand hover:underline">{tr("Go to home")}</Link>
       </div>
     );
   return <>{children}</>;

@@ -15,7 +15,8 @@ test("item master: add, edit, reorder, deactivate — flows into projections and
   await form.locator('select[name="unit"]').selectOption({ label: "kg — Kilograms" });
   await form.locator('input[name="code"]').fill(`p-${Date.now() % 100000}`);
   await form.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("status")).toContainText(`Saved: ${name}`);
+  // filter: in dev, Next's "Compiling…" indicator is a status too
+  await expect(page.getByRole("status").filter({ hasText: "Saved:" })).toContainText(`Saved: ${name}`);
   const row = page.getByTestId(`item-row-${name}`);
   await expect(row).toContainText("పొంగల్");
   await expect(row).toContainText("kg");

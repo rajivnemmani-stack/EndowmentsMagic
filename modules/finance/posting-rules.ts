@@ -27,7 +27,7 @@ export async function onEvent(tx: Tx, ctx: EventContext, e: DomainEvent): Promis
       return;
     }
     case "procurement.goods_received": {
-      const total = e.value.raw + e.value.packing;
+      const total = e.value.raw + e.value.packing + e.value.goods;
       if (total <= 0) return;
       const vendor = e.from.kind === "vendor";
       await post(
@@ -47,13 +47,13 @@ export async function onEvent(tx: Tx, ctx: EventContext, e: DomainEvent): Promis
       return;
     }
     case "inventory.materials_out": {
-      const total = e.value.raw + e.value.packing;
+      const total = e.value.raw + e.value.packing + e.value.goods;
       if (Math.abs(total) < 0.01) return;
-      const key = { production: "consumed", issue: "consumed", expiry: "wastage", count: "stock_diff" }[e.reason];
-      const what = { production: "Materials used in production", issue: "Materials issued", expiry: "Expired stock written off", count: "Stock count correction" }[e.reason];
+      const key = { production: "consumed", issue: "consumed", sale: "cogs", expiry: "wastage", count: "stock_diff" }[e.reason];
+      const what = { production: "Materials used in production", issue: "Materials issued", sale: "Cost of goods sold", expiry: "Expired stock written off", count: "Stock count correction" }[e.reason];
       // stock out → expense up; a count that found more stock reverses the direction
       const out = total > 0;
-      const abs = { raw: Math.abs(e.value.raw), packing: Math.abs(e.value.packing) };
+      const abs = { raw: Math.abs(e.value.raw), packing: Math.abs(e.value.packing), goods: Math.abs(e.value.goods) };
       await post(
         tx,
         ctx,
@@ -69,12 +69,26 @@ export async function onEvent(tx: Tx, ctx: EventContext, e: DomainEvent): Promis
       );
       return;
     }
+    case "billing.bill_posted":
+      if (e.amount > 0)
+        await post(tx, ctx, { type: "sales", date: e.date, narration: `Credit sale ${e.ref} to ${e.clientName}`, source: "bill", sourceRef: e.ref, partyName: e.clientName, lines: [{ key: "debtors", debit: e.amount, clientId: e.clientId }, { key: "sales", credit: e.amount }] }, AUTO);
+      return;
+    case "billing.bill_cancelled": {
+      const [live] = await tx
+        .select({ id: vouchers.id })
+        .from(vouchers)
+        .where(and(eq(vouchers.orgId, ctx.orgId), eq(vouchers.source, "bill"), eq(vouchers.sourceRef, e.ref), isNull(vouchers.reversedById), isNull(vouchers.reversesId)));
+      if (live) await reverse(tx, ctx, live.id, "bill cancelled", AUTO);
+      return;
+    }
   }
 }
 
 function stockLines(v: StockValue, side: "debit" | "credit"): PostLine[] {
+  // a zero line is dropped by post()
   return [
     { key: "stock_raw", [side]: v.raw },
     { key: "stock_packing", [side]: v.packing },
+    { key: "stock_goods", [side]: v.goods },
   ];
 }

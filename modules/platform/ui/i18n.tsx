@@ -1,10 +1,13 @@
 "use client";
 import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { translate, type Dictionary, type Vars } from "../i18n/core";
+import { te as teText } from "../i18n/te";
 import type { OrgDTO } from "../types";
 
 /**
  * Tiny dictionary-based i18n (no routing changes needed).
- *  - UI chrome: one dictionary per language (en, te so far; add hi/ta/kn… as new customers need).
+ *  - Screen text: tr with the English text, see ../i18n/core (Telugu in ../i18n/te).
+ *  - Menu and wording an organization can rename: t("key") with the dictionaries below.
  *  - Business wording: each organization can override labels (e.g. "Prasadam Projections").
  *  - Item/unit names come from master data (name + nameLocal), not from here.
  * Telugu strings should be reviewed by a native speaker before rollout.
@@ -169,6 +172,11 @@ const en = {
   navToPay: "To pay (Paid)",
   navClients: "Clients",
   navAccess: "Access by module",
+  navBills: "Bills",
+  navCustomers: "Customers",
+  navResellers: "Resellers",
+  navMessages: "Messages",
+  navPlatform: "Businesses (platform)",
   apWaiting: "Waiting for me",
   apMine: "My requests",
   apAll: "All requests",
@@ -232,6 +240,11 @@ const te: Partial<Dict> = {
   navToPay: "చెల్లించవలసినవి (చెల్లింపు)",
   navClients: "ఖాతాదారులు",
   navAccess: "మాడ్యూల్ వారీ అనుమతులు",
+  navBills: "బిల్లులు",
+  navCustomers: "కస్టమర్లు",
+  navResellers: "రీసెల్లర్లు",
+  navMessages: "సందేశాలు",
+  navPlatform: "వ్యాపారాలు (ప్లాట్‌ఫారమ్)",
   apWaiting: "నా ఆమోదం కోసం",
   apMine: "నా అభ్యర్థనలు",
   apAll: "అన్ని అభ్యర్థనలు",
@@ -392,9 +405,17 @@ interface I18n {
   langName: (l: Lang) => string;
   t: (key: MsgKey, vars?: Record<string, string | number>) => string;
   unitLabel: (code: string) => string;
-  /** called once the organization (and its units) are loaded */
-  configure: (cfg: { org?: OrgDTO; units?: UnitName[] }) => void;
+  /** screen text and server messages, by their English wording */
+  tr: (text: string, vars?: Vars) => string;
+  /** for toLocaleDateString / toLocaleString */
+  locale: string;
+  /** called once the organization (and its units / master data) are loaded */
+  configure: (cfg: { org?: OrgDTO; units?: UnitName[]; names?: Named[] }) => void;
 }
+
+/** A piece of master data that has its own local-language name. */
+type Named = { name: string; nameLocal: string | null };
+const TEXT: Record<string, Dictionary> = { te: teText };
 
 const Ctx = createContext<I18n | null>(null);
 
@@ -415,9 +436,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const stored = useSyncExternalStore(subscribeLang, readLang, () => "en");
   const [org, setOrg] = useState<OrgDTO | null>(null);
   const [units, setUnits] = useState<UnitName[]>([]);
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   const localLanguage = org?.localLanguage ?? null;
-  // only English or this org's local language are valid choices
-  const lang = stored !== "en" && stored === localLanguage ? stored : "en";
+  // only English or this org's local language are valid choices; before the org is known
+  // (sign-in, print pages) the saved choice stands
+  const lang = !org || stored === localLanguage ? stored : "en";
 
   const setLang = useCallback((l: Lang) => {
     localStorage.setItem(LANG_KEY, l);
@@ -441,14 +464,17 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     },
     [lang, units],
   );
-  const configure = useCallback((cfg: { org?: OrgDTO; units?: UnitName[] }) => {
+  const configure = useCallback((cfg: { org?: OrgDTO; units?: UnitName[]; names?: Named[] }) => {
     if (cfg.org) setOrg(cfg.org);
     if (cfg.units) setUnits(cfg.units);
+    if (cfg.names) setNames(new Map(cfg.names.flatMap((n) => (n.nameLocal ? [[n.name, n.nameLocal] as const] : []))));
   }, []);
+  const tr = useCallback((text: string, vars?: Vars) => translate(TEXT[lang], text, vars, (s) => names.get(s)), [lang, names]);
+  const locale = lang === "en" ? "en-IN" : `${lang}-IN`;
   const langName = useCallback((l: Lang) => LANG_NAMES[l] ?? l, []);
   const value = useMemo(
-    () => ({ lang, localLanguage, setLang, langName, t, unitLabel, configure }),
-    [lang, localLanguage, setLang, langName, t, unitLabel, configure],
+    () => ({ lang, localLanguage, setLang, langName, t, tr, locale, unitLabel, configure }),
+    [lang, localLanguage, setLang, langName, t, tr, locale, unitLabel, configure],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -464,4 +490,9 @@ export function itemNames(item: { name: string; nameLocal: string | null }, lang
   return lang !== "en" && item.nameLocal
     ? { primary: item.nameLocal, secondary: item.name }
     : { primary: item.name, secondary: item.nameLocal ?? "" };
+}
+
+/** Translated text inside a server-rendered page: <T>Donation receipt</T>. */
+export function T({ children, vars }: { children: string; vars?: Vars }) {
+  return useI18n().tr(children, vars);
 }

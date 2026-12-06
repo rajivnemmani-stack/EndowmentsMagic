@@ -54,8 +54,8 @@ export function toCsv(header: string[], rows: (string | number | null | undefine
 }
 
 /** Plain-text table for a WhatsApp message (keeps it short: WhatsApp shows ~4k chars comfortably). */
-export function textTable(title: string, lines: string[], footer?: string, max = 40): string {
+export function textTable(title: string, lines: string[], footer?: string, max = 40, moreText?: (n: number) => string): string {
   const shown = lines.slice(0, max);
-  const more = lines.length > max ? `\n…and ${lines.length - max} more (see attached file)` : "";
+  const more = lines.length > max ? `\n${moreText ? moreText(lines.length - max) : `…and ${lines.length - max} more (see attached file)`}` : "";
   return [`*${title}*`, "", ...shown, more, footer ? `\n${footer}` : ""].filter((l) => l !== "").join("\n");
 }

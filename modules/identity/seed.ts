@@ -24,11 +24,25 @@ export async function seedTestUsers(db: Executor, orgId: number): Promise<void> 
     if (exists) continue;
     const [row] = await db
       .insert(users)
-      .values({ orgId, username: u.username, displayName: u.displayName, roleId, passwordHash: await hashPassword(u.password), createdBy: "system" })
+      .values({ orgId, username: u.username, displayName: u.displayName, roleId, passwordHash: await hashPassword(u.password), isPlatformAdmin: u.role === "admin", createdBy: "system" })
       .onConflictDoNothing()
       .returning();
     if (row) await db.insert(userAccess).values({ userId: row.id, orgId, roleId }).onConflictDoNothing();
   }
+}
+
+/** One login (demo / onboarding), with a mobile number for WhatsApp. Idempotent by username. */
+export async function seedUser(db: Executor, orgId: number, u: { username: string; displayName: string; role: string; password: string; phone?: string | null; email?: string | null }): Promise<number> {
+  const [role] = await db.select().from(roles).where(and(eq(roles.orgId, orgId), eq(roles.code, u.role)));
+  if (!role) throw new Error(`role ${u.role} missing in entity ${orgId}`);
+  const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.username, u.username));
+  if (exists) return exists.id;
+  const [row] = await db
+    .insert(users)
+    .values({ orgId, username: u.username, displayName: u.displayName, roleId: role.id, phone: u.phone ?? null, email: u.email ?? null, passwordHash: await hashPassword(u.password), createdBy: "system" })
+    .returning();
+  await db.insert(userAccess).values({ userId: row.id, orgId, roleId: role.id }).onConflictDoNothing();
+  return row.id;
 }
 
 /** Give a user a role in an entity (e.g. the creator of a new entity becomes its administrator). */
@@ -47,7 +61,7 @@ export async function createFirstAdmin(db: Executor, orgId: number, username: st
   const [admin] = await db.select().from(roles).where(and(eq(roles.orgId, orgId), eq(roles.code, "admin")));
   const [row] = await db
     .insert(users)
-    .values({ orgId, username, displayName: "Administrator", roleId: admin.id, passwordHash: await hashPassword(password), mustChangePassword: true, createdBy: "system" })
+    .values({ orgId, username, displayName: "Administrator", roleId: admin.id, passwordHash: await hashPassword(password), mustChangePassword: true, isPlatformAdmin: true, createdBy: "system" })
     .onConflictDoNothing()
     .returning();
   if (row) await db.insert(userAccess).values({ userId: row.id, orgId, roleId: admin.id }).onConflictDoNothing();

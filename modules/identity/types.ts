@@ -16,8 +16,16 @@ export interface MeDTO {
   entity: { id: number; name: string; role: string };
   /** the active entity's profile (name, logo, colours, languages) — for the header on every screen */
   org: OrgDTO;
-  /** every entity this person can access, with their role there */
+  /** every entity of the active business this person can access, with their role there */
   entities: { id: number; name: string; role: string }[];
+  /** the active business: its plan and switched-on modules; suspended = nothing can be done */
+  tenant: { id: number; name: string; plan: string; modules: string[]; suspended: boolean };
+  /** businesses this person can open (switching = opening one of its entities) */
+  tenants: { id: number; name: string; entityId: number }[];
+  isPlatformAdmin: boolean;
+  email: string | null;
+  /** mobile number on file */
+  phone: string | null;
   /** POC mode only: other accounts you can switch to for testing */
   switchable?: { username: string; displayName: string; role: string }[];
 }
@@ -39,6 +47,7 @@ export interface UserDTO {
   username: string;
   displayName: string;
   phone: string | null;
+  email: string | null;
   roleId: number;
   active: boolean;
   mustChangePassword: boolean;

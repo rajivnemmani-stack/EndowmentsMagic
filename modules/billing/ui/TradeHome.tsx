@@ -1,0 +1,143 @@
+"use client";
+import { useState } from "react";
+import { useSession } from "@/modules/identity/client";
+import { formatDayShort, todayIST, useI18n, useJson } from "@/modules/platform/client";
+import type { TradeHomeDTO, TradeSummaryDTO } from "../types";
+import type { Nav } from "./BillsScreen";
+import { LatePill } from "./Customers";
+import { GradeBadge, Loading, moneyBtn, Pill, primaryBtn, qty, rs, type Setup } from "./kit";
+
+/** How the business is doing today and this month, what is running out and who owes most. */
+export function TradeHome({ nav, setup }: { nav: Nav; setup: Setup | null }) {
+  const { tr, locale, unitLabel } = useI18n();
+  const { can } = useSession();
+  const { data, error } = useJson<TradeHomeDTO>(`/api/bills/home?r=${nav.rev}`);
+  const [period, setPeriod] = useState<"today" | "month">("month");
+  const today = todayIST();
+  const s: TradeSummaryDTO | undefined = data?.[period];
+  const products = new Map((setup?.products ?? []).map((p) => [p.id, p]));
+  const credit = new Map((setup?.customers ?? []).map((c) => [c.id, c.credit]));
+
+  return (
+    <div className="mx-auto w-full max-w-5xl space-y-4 p-3 sm:p-4" data-testid="trade-home">
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-3">
+        {can("billing.edit") && (
+          <button type="button" onClick={() => nav.go({ new: "bill" })} className={`${primaryBtn} py-3 text-base sm:px-6`} data-testid="home-new-bill">
+            <span aria-hidden className="text-lg leading-none">+</span> {tr("New bill")}
+          </button>
+        )}
+        {can("payments.edit") && (
+          <button type="button" onClick={() => nav.go({ new: "money" })} className={`${moneyBtn} py-3 text-base sm:px-6`} data-testid="home-money">
+            <span aria-hidden className="text-lg leading-none">₹</span> {tr("Money received")}
+          </button>
+        )}
+      </div>
+
+      {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{tr(error)}</p>}
+      {!data || !s ? (
+        <Loading />
+      ) : (
+        <>
+          <section aria-label={tr("How the business is doing")}>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg border border-neutral-300 bg-white p-0.5 text-sm" role="group">
+                {(["today", "month"] as const).map((p) => (
+                  <button key={p} type="button" aria-pressed={period === p} onClick={() => setPeriod(p)}
+                    className={`rounded-md px-3 py-1.5 ${period === p ? "bg-neutral-900 font-semibold text-white" : "text-neutral-700"}`}>
+                    {p === "today" ? tr("Today") : tr("This month")}
+                  </button>
+                ))}
+              </div>
+              <span className="truncate text-xs text-neutral-500">
+                {period === "today" ? formatDayShort(today, locale) : `${formatDayShort(s.from, locale)} - ${formatDayShort(s.to, locale)}`}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4" data-testid="home-tiles">
+              <Tile label={tr("Sales")} value={rs(s.sales)} note={s.billCount === 1 ? tr("1 bill") : tr("{n} bills", { n: s.billCount })} />
+              <Tile label={tr("Profit")} value={rs(s.profit)} tone={s.profit < 0 ? "bad" : "good"} note={tr("after cost {cost} and expenses {exp}", { cost: rs(s.costOfGoods), exp: rs(s.expenses) })} />
+              <Tile label={tr("Money received")} value={rs(s.received)} />
+              <Tile label={tr("Stock value")} value={rs(s.stockValue)} note={tr("at cost price")} />
+            </div>
+          </section>
+
+          <button type="button" onClick={() => nav.go({ tab: "customers", filter: "owe" })} data-testid="home-owed"
+            className="flex w-full items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white px-4 py-3 text-left hover:bg-neutral-50">
+            <span>
+              <span className="block text-sm text-neutral-600">{tr("Customers owe you")}</span>
+              <span className="block text-2xl font-semibold tabular-nums">{rs(s.toReceive)}</span>
+            </span>
+            {s.overdue > 0 && (
+              <span className="text-right">
+                <span className="block text-xs text-neutral-500">{tr("late")}</span>
+                <span className="block font-semibold tabular-nums text-amber-800">{rs(s.overdue)}</span>
+              </span>
+            )}
+          </button>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <section className="rounded-xl border border-neutral-200 bg-white" data-testid="home-owing">
+              <h2 className="border-b border-neutral-100 px-4 py-2.5 text-sm font-semibold">{tr("Who owes most")}</h2>
+              {s.customers.length === 0 ? (
+                <p className="px-4 py-6 text-center text-sm text-neutral-500">{tr("Nobody owes you money.")}</p>
+              ) : (
+                <ul className="divide-y divide-neutral-100">
+                  {s.customers.slice(0, 6).map((c) => (
+                    <li key={c.clientId}>
+                      <button type="button" onClick={() => nav.go({ customer: c.clientId })} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-neutral-50">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium">{c.name}</span>
+                          <span className="flex flex-wrap gap-1 pt-0.5">
+                            {credit.get(c.clientId) && <GradeBadge credit={credit.get(c.clientId)!} />}
+                            {c.overdue > 0 && <LatePill now={credit.get(c.clientId)?.now ?? "late"} amount={c.overdue} />}
+                            {c.promisedOn && <Pill tone="blue">{tr("promised {date}", { date: formatDayShort(c.promisedOn, locale) })}</Pill>}
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-semibold tabular-nums">{rs(c.balance)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="rounded-xl border border-neutral-200 bg-white" data-testid="home-low-stock">
+              <h2 className="border-b border-neutral-100 px-4 py-2.5 text-sm font-semibold">{tr("Running low")}</h2>
+              {data.lowStock.length === 0 ? (
+                <p className="px-4 py-6 text-center text-sm text-neutral-500">{tr("Enough stock of everything.")}</p>
+              ) : (
+                <ul className="divide-y divide-neutral-100">
+                  {data.lowStock.map((l) => (
+                    <li key={l.itemId} className="flex items-center gap-3 px-4 py-2.5">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{tr(l.name)}</span>
+                        <span className="block text-xs text-neutral-500">
+                          {l.soldLast30 > 0 ? tr("sold {qty} {unit} in 30 days", { qty: qty(l.soldLast30), unit: unitLabel(l.unit) }) : tr("not sold lately")}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right">
+                        <span className={`block font-semibold tabular-nums ${l.onHand <= 0 ? "text-red-700" : "text-amber-800"}`}>
+                          {l.onHand <= 0 ? tr("None left") : `${qty(l.onHand)} ${unitLabel(products.get(l.itemId)?.unit ?? l.unit)}`}
+                        </span>
+                        {l.onHand > 0 && l.daysLeft !== null && <span className="block text-xs text-neutral-500">{tr("about {n} days", { n: l.daysLeft })}</span>}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Tile({ label, value, note, tone }: { label: string; value: string; note?: string; tone?: "good" | "bad" }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 sm:px-4 sm:py-3">
+      <div className="truncate text-xs text-neutral-500 sm:text-sm">{label}</div>
+      <div className={`truncate text-xl font-semibold tabular-nums sm:text-2xl ${tone === "bad" ? "text-red-700" : tone === "good" ? "text-emerald-800" : "text-neutral-900"}`}>{value}</div>
+      {note && <div className="text-xs leading-snug text-neutral-500">{note}</div>}
+    </div>
+  );
+}

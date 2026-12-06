@@ -1,0 +1,53 @@
+# Render Blueprint: one always-on web service for one business (pilot).
+# The database is outside Render (Neon or any Postgres 14+): paste its URL as DATABASE_URL.
+# Docs: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: endowments-trade
+    runtime: node
+    # Starter is the smallest instance that never sleeps: reminders run every minute and
+    # WhatsApp messages must be answered at once. (Free instances sleep after 15 minutes.)
+    plan: starter
+    # closest Render region to India
+    region: singapore
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /login
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false
+      # first start only: the business and its administrator (change the password at first sign-in)
+      - key: BOOTSTRAP_ENTITY_NAME
+        sync: false
+      - key: BOOTSTRAP_ORG_TYPE
+        value: retail
+      - key: BOOTSTRAP_PLAN
+        value: trade
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: CRON_SECRET
+        generateValue: true
+      # WhatsApp Cloud API (leave empty to record messages without sending)
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        generateValue: true
+      - key: WHATSAPP_REMINDER_TEMPLATE
+        sync: false
+      - key: WHATSAPP_BILL_TEMPLATE
+        sync: false
+      # email (Resend): sign-in links and password resets
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      # the app's public address, for links in emails (e.g. https://erp.your-domain.in)
+      - key: APP_URL
+        sync: false

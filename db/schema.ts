@@ -12,3 +12,6 @@ export * from "@/modules/procurement/schema";
 export * from "@/modules/sales/schema";
 export * from "@/modules/approvals/schema";
 export * from "@/modules/payments/schema";
+export * from "@/modules/messaging/schema";
+export * from "@/modules/billing/schema";
+export * from "@/modules/assistant/schema";

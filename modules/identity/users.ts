@@ -33,11 +33,21 @@ const phone = z
   .refine((v) => v === "" || /^\+?[0-9]{10,15}$/.test(v), "10–15 digits")
   .nullish()
   .transform((v) => v || null);
+/** optional; stored lowercase (sign-in, password reset, invitations) */
+export const emailField = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .refine((v) => v === "" || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v), "Enter a valid email address")
+  .nullish()
+  .transform((v) => v || null);
 
 export const UserCreate = z.object({
   username,
   displayName: z.string().trim().min(1).max(80),
   phone,
+  email: emailField,
   roleId: z.number().int().positive(),
   password: z.string(),
   /** ask them to choose their own password on first sign-in */
@@ -46,6 +56,8 @@ export const UserCreate = z.object({
 export const UserUpdate = z.object({
   displayName: z.string().trim().min(1).max(80),
   phone,
+  /** left out = unchanged */
+  email: emailField.optional(),
   /** role in the active entity */
   roleId: z.number().int().positive(),
   /** access to the active entity */
@@ -60,10 +72,11 @@ export const RoleInput = z.object({
   permissions: z.array(z.string()).transform((p) => [...new Set(p.filter(isPermission))]),
 });
 
-function conflict(e: unknown): never {
+export function conflict(e: unknown): never {
   const msg = String((e as { cause?: { message?: string } })?.cause?.message ?? (e as Error)?.message ?? e);
   if (/users_username_uq/.test(msg)) throw new ApiError(409, "duplicate", "That username is taken. If it's the same person, use “Add existing user” instead.");
   if (/users_phone_uq/.test(msg)) throw new ApiError(409, "duplicate", "Another user already has this mobile number");
+  if (/users_email_uq/.test(msg)) throw new ApiError(409, "duplicate", "Another user already has this email address");
   if (/roles_org_name_uq|roles_org_code_uq/.test(msg)) throw new ApiError(409, "duplicate", "A role with this name already exists");
   throw e;
 }
@@ -128,6 +141,7 @@ export async function listUsers(a: Actor): Promise<UserDTO[]> {
     username: u.username,
     displayName: u.displayName,
     phone: u.phone,
+    email: u.email,
     roleId: acc.roleId,
     active: acc.active && u.active,
     mustChangePassword: u.mustChangePassword,
@@ -158,6 +172,7 @@ export async function createUser(a: Actor, input: z.infer<typeof UserCreate>): P
           username: input.username,
           displayName: input.displayName,
           phone: input.phone,
+          email: input.email,
           roleId: input.roleId,
           passwordHash: hash,
           mustChangePassword: input.mustChangePassword,
@@ -194,12 +209,22 @@ export async function updateUser(a: Actor, id: number, input: z.infer<typeof Use
   const role = await roleIn(a.orgId, input.roleId);
   if (id === a.id && !input.active) throw new ApiError(409, "self", "You can't remove your own access");
   if (id === a.id && input.roleId !== acc.roleId) throw new ApiError(409, "self", "You can't change your own role");
+  // the mobile number and email can sign in (WhatsApp, reset links): only someone who manages
+  // every entity the person works in may change them
+  const [u] = await db.select().from(users).where(eq(users.id, id));
+  const contactChanged = (input.email !== undefined && input.email !== u.email) || input.phone !== (u.phone?.replace(/[\s-]/g, "") || null);
+  if (contactChanged && id !== a.id) {
+    const where = await db.select({ orgId: userAccess.orgId }).from(userAccess).where(and(eq(userAccess.userId, id), eq(userAccess.active, true)));
+    const managed = new Set(a.entities.filter((e) => e.permissions.includes("users.manage")).map((e) => e.id));
+    if (where.some((w) => !managed.has(w.orgId)) || u.isPlatformAdmin)
+      throw new ApiError(403, "elsewhere", "This person also works elsewhere, so only they (or an administrator there) can change their mobile number or email");
+  }
   const losesManage = !input.active || !role.permissions.includes("users.manage");
   if (losesManage && (await managersLeft(a.orgId, id)) === 0)
     throw new ApiError(409, "last_admin", "At least one active user must be able to manage users");
   try {
     await db.transaction(async (tx) => {
-      await tx.update(users).set({ displayName: input.displayName, phone: input.phone, updatedBy: a.username, updatedAt: sql`now()` }).where(eq(users.id, id));
+      await tx.update(users).set({ displayName: input.displayName, phone: input.phone, ...(input.email !== undefined ? { email: input.email } : {}), updatedBy: a.username, updatedAt: sql`now()` }).where(eq(users.id, id));
       await tx.update(userAccess).set({ roleId: input.roleId, active: input.active, updatedBy: a.username, updatedAt: sql`now()` }).where(eq(userAccess.id, acc.id));
       // keep the legacy home-entity role in step
       await tx.update(users).set({ roleId: input.roleId }).where(and(eq(users.id, id), eq(users.orgId, a.orgId)));

@@ -21,7 +21,7 @@ interface Props {
 const SOURCE_BADGE: Record<LineDTO["source"], string | null> = { manual: null, form_ocr: "OCR", ai_ocr: "AI" };
 
 export function ProjectionGrid({ items, itemsById, lines, readOnly, onAdd, onUpdate, onConfirm, onDelete, focusItem }: Props) {
-  const { t, lang, unitLabel } = useI18n();
+  const { t, tr, lang, unitLabel } = useI18n();
   const comboRef = useRef<ItemComboboxHandle>(null);
   const [newItem, setNewItem] = useState<ItemDTO | null>(null);
   const [newQty, setNewQty] = useState("");
@@ -75,7 +75,7 @@ export function ProjectionGrid({ items, itemsById, lines, readOnly, onAdd, onUpd
             <th className="border-b border-neutral-200 px-3 py-2 font-medium">{t("item")}</th>
             <th className="border-b border-neutral-200 px-3 py-2 font-medium">{t("unit")}</th>
             <th className="border-b border-neutral-200 px-3 py-2 text-right font-medium">{t("qty")}</th>
-            <th className="border-b border-neutral-200 px-3 py-2" aria-label="actions" />
+            <th className="border-b border-neutral-200 px-3 py-2" aria-label={tr("actions")} />
           </tr>
           {!readOnly && (
             <tr className="bg-brand-soft/60" data-testid="entry-row">

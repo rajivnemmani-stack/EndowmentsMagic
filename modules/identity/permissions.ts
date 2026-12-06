@@ -24,6 +24,8 @@ export const PERMISSIONS = [
   { code: "purchases.receive", module: "Purchases", en: "Receive goods against orders (adds stock)", te: "ఆర్డర్ ప్రకారం సరుకు స్వీకరణ (నిల్వ పెరుగుతుంది)" },
   { code: "payments.view", module: "Payments", en: "See dues to pay and to receive, clients and their due dates", te: "చెల్లించవలసిన / రావలసిన బాకీలు, ఖాతాదారులు చూడటం" },
   { code: "payments.edit", module: "Payments", en: "Record bills, payments made and money received; manage clients", te: "బిల్లులు, చెల్లింపులు, వసూళ్లు నమోదు; ఖాతాదారుల నిర్వహణ" },
+  { code: "billing.view", module: "Customer bills", en: "See customer bills, customer statements and resellers' sales", te: "కస్టమర్ బిల్లులు, ఖాతా వివరాలు, రీసెల్లర్ల అమ్మకాలు చూడటం" },
+  { code: "billing.edit", module: "Customer bills", en: "Make and cancel customer bills; record resellers' sales", te: "కస్టమర్ బిల్లులు తయారు / రద్దు; రీసెల్లర్ల అమ్మకాల నమోదు" },
   { code: "reports.view", module: "Reports", en: "View and export reports (only for modules the role can see)", te: "నివేదికలు చూడటం, ఎగుమతి" },
   { code: "dashboard.view", module: "Reports", en: "EO dashboard: metrics and charts across all entities the user can access", te: "EO డాష్‌బోర్డ్: అన్ని సంస్థల గణాంకాలు" },
   { code: "entities.manage", module: "Administration", en: "Create entities (temples / units) and give people access to them", te: "సంస్థలను సృష్టించడం, ప్రాప్యత ఇవ్వడం" },
@@ -34,6 +36,8 @@ export const PERMISSIONS = [
   { code: "users.manage", module: "Administration", en: "Manage users and roles", te: "వినియోగదారులు, పాత్రల నిర్వహణ" },
   { code: "approvals.decide", module: "Approvals", en: "Final authority: approve or reject change requests", te: "తుది అధికారం: మార్పు అభ్యర్థనల ఆమోదం / తిరస్కరణ" },
   { code: "approvals.view", module: "Approvals", en: "See every change request and its approval history (audit)", te: "అన్ని మార్పు అభ్యర్థనలు, ఆమోద చరిత్ర చూడటం" },
+  { code: "messages.view", module: "WhatsApp & email", en: "See WhatsApp and email messages sent and received", te: "పంపిన / వచ్చిన వాట్సాప్, ఈమెయిల్ సందేశాలు చూడటం" },
+  { code: "messages.manage", module: "WhatsApp & email", en: "Send messages and set payment reminders", te: "సందేశాలు పంపడం, చెల్లింపు గుర్తుచేయడం సెట్ చేయడం" },
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number]["code"];
@@ -49,21 +53,21 @@ export const SYSTEM_ROLES: { code: string; name: string; description: string; pe
     code: "eo",
     name: "Executive Officer",
     description: "Final authority: approves every master change and every change to a submitted transaction; own changes take effect at once",
-    permissions: ["approvals.decide", "approvals.view", "projections.view", "projections.edit", "projections.submit", "dashboard.view", "masters.view", "masters.edit", "prices.edit", "bom.view", "bom.edit", "inventory.view", "inventory.move", "inventory.adjust", "reports.view", "sales.view", "sales.edit", "sales.close", "purchases.view", "purchases.edit", "purchases.receive", "accounts.view", "accounts.post", "accounts.close", "payments.view", "payments.edit"],
+    permissions: ["approvals.decide", "approvals.view", "billing.view", "billing.edit", "messages.view", "messages.manage", "projections.view", "projections.edit", "projections.submit", "dashboard.view", "masters.view", "masters.edit", "prices.edit", "bom.view", "bom.edit", "inventory.view", "inventory.move", "inventory.adjust", "reports.view", "sales.view", "sales.edit", "sales.close", "purchases.view", "purchases.edit", "purchases.receive", "accounts.view", "accounts.post", "accounts.close", "payments.view", "payments.edit"],
   },
   {
     code: "clerk",
     name: "Data Entry Clerk",
     description: "Types in sheets and daily sales, records stock and goods received; master changes and corrections are sent to the Executive Officer for approval",
-    permissions: ["projections.view", "projections.edit", "masters.view", "masters.edit", "bom.view", "inventory.view", "inventory.move", "sales.view", "sales.edit", "sales.reopen", "purchases.view", "purchases.receive"],
+    permissions: ["projections.view", "projections.edit", "masters.view", "masters.edit", "bom.view", "inventory.view", "inventory.move", "sales.view", "sales.edit", "sales.reopen", "purchases.view", "purchases.receive", "billing.view", "billing.edit"],
   },
   {
     code: "accountant",
     name: "Accountant",
     description: "Keeps the books: records money received and paid, bank deposits and adjustments; sees all reports",
-    permissions: ["accounts.view", "accounts.post", "accounts.close", "payments.view", "payments.edit", "reports.view", "dashboard.view", "sales.view", "purchases.view", "inventory.view", "masters.view"],
+    permissions: ["accounts.view", "accounts.post", "accounts.close", "payments.view", "payments.edit", "reports.view", "dashboard.view", "sales.view", "purchases.view", "inventory.view", "masters.view", "billing.view", "messages.view"],
   },
-  { code: "viewer", name: "Auditor / Viewer", description: "Read-only access", permissions: ["approvals.view", "payments.view", "projections.view", "masters.view", "bom.view", "inventory.view", "reports.view", "sales.view", "purchases.view", "dashboard.view", "accounts.view"] },
+  { code: "viewer", name: "Auditor / Viewer", description: "Read-only access", permissions: ["approvals.view", "payments.view", "billing.view", "messages.view", "projections.view", "masters.view", "bom.view", "inventory.view", "reports.view", "sales.view", "purchases.view", "dashboard.view", "accounts.view"] },
 ];
 
 /** Seeded test accounts (POC). Passwords are printed in the README; change them before any real use. */

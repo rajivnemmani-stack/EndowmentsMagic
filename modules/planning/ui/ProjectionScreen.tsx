@@ -40,7 +40,7 @@ export function ProjectionScreen() {
 
 function Projection() {
   const { can } = useSession();
-  const { t, lang, configure, unitLabel } = useI18n();
+  const { t, tr, lang, locale, configure, unitLabel } = useI18n();
   const router = useRouter();
   const params = useSearchParams();
   const qp = params.get("period");
@@ -264,7 +264,7 @@ function Projection() {
 
   async function submit() {
     if (!bundle) return;
-    const monthName = new Date(`${period}-01T00:00:00`).toLocaleDateString(lang === "te" ? "te-IN" : "en-IN", { month: "long", year: "numeric" });
+    const monthName = new Date(`${period}-01T00:00:00`).toLocaleDateString(locale, { month: "long", year: "numeric" });
     if (!window.confirm(t("confirmSubmit", { month: monthName }))) return;
     setSubmitting(true);
     try {
@@ -272,7 +272,7 @@ function Projection() {
       const res = await fetch(`/api/sheets/${bundle.sheet.id}/submit`, { method: "POST" });
       const body = await res.json();
       if (!res.ok) {
-        setToast({ id: Date.now(), text: body.message ?? "Submit failed" });
+        setToast({ id: Date.now(), text: tr(body.message ?? "Submit failed") });
         return;
       }
       setBundle((b) => (b ? { ...b, sheet: body.sheet } : b));
@@ -284,29 +284,29 @@ function Projection() {
   /** A submitted month needs a correction: back to draft once the Executive Officer approves. */
   async function requestReopen() {
     if (!bundle) return;
-    const reason = window.prompt("What needs correcting in this submitted month? (needed for approval)");
+    const reason = window.prompt(tr("What needs correcting in this submitted month? (needed for approval)"));
     if (!reason?.trim()) return;
     try {
       const { sheet } = await send<{ sheet: SheetDTO }>(`/api/sheets/${bundle.sheet.id}/reopen`, "POST", { reason }, `Reopen projection ${period}`);
       setBundle((b) => (b ? { ...b, sheet } : b));
     } catch (e) {
-      if (!sentForApproval(e)) setToast({ id: Date.now(), text: errorText(e) });
+      if (!sentForApproval(e)) setToast({ id: Date.now(), text: tr(errorText(e)) });
     }
   }
 
   /** Plain-text copy of the sheet for WhatsApp / email. */
   const shareText = () => {
-    const monthName = new Date(`${period}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+    const monthName = new Date(`${period}-01T00:00:00`).toLocaleDateString(locale, { month: "long", year: "numeric" });
     const rows = lines.map((l, i) => {
       const it = itemsById.get(l.itemId);
       return `${i + 1}. ${name(it)} — ${formatQty(l.qty, !Number.isInteger(l.qty))} ${it ? unitLabel(it.unit) : ""}`;
     });
-    const status = bundle?.sheet.status === "draft" ? "(draft)" : "(submitted)";
-    return [`*${bundle?.org.name ?? ""}*`, `Projection for ${monthName} ${status}`, "", ...rows].join("\n");
+    const status = bundle?.sheet.status === "draft" ? tr("(draft)") : tr("(submitted)");
+    return [`*${bundle?.org.name ?? ""}*`, `${tr("Projection for {month}", { month: monthName })} ${status}`, "", ...rows].join("\n");
   };
 
   if (loadError)
-    return <div role="alert" className="p-8 text-red-700">Could not load: {loadError}</div>;
+    return <div role="alert" className="p-8 text-red-700">{tr("Could not load")}: {tr(loadError)}</div>;
   if (!bundle) return <ScreenSkeleton />;
 
   const submitBlockReason = readOnly
@@ -342,9 +342,9 @@ function Projection() {
           {lines.length > 0 && (
             <>
               <button type="button" onClick={() => whatsappText(shareText())} data-testid="share-sheet"
-                className="rounded bg-[#25D366] px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90">WhatsApp</button>
-              <button type="button" onClick={() => emailText(`Prasadam projection — ${period}`, shareText())}
-                className="rounded border border-neutral-300 px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-50">Email</button>
+                className="rounded bg-[#25D366] px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90">{tr("WhatsApp")}</button>
+              <button type="button" onClick={() => emailText(tr("Prasadam projection — {period}", { period }), shareText())}
+                className="rounded border border-neutral-300 px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-50">{tr("Email")}</button>
             </>
           )}
           {!readOnly && can("projections.submit") && (
@@ -363,11 +363,11 @@ function Projection() {
 
       {readOnly && bundle.sheet.submittedAt && (
         <div className="flex items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-900">
-          <span className="flex-1">{t("submittedOn", { date: new Date(bundle.sheet.submittedAt).toLocaleString(lang === "te" ? "te-IN" : "en-IN") })}</span>
+          <span className="flex-1">{t("submittedOn", { date: new Date(bundle.sheet.submittedAt).toLocaleString(locale) })}</span>
           {can("projections.edit") && (
             <button type="button" onClick={() => void requestReopen()} data-testid="request-reopen"
               className="rounded border border-emerald-300 bg-white px-3 py-1 text-xs font-semibold hover:bg-emerald-100">
-              Request correction
+              {tr("Request correction")}
             </button>
           )}
         </div>
@@ -447,7 +447,7 @@ function StatusChip({ sheet }: { sheet: SheetDTO }) {
 }
 
 function SaveIndicator({ save, readOnly }: { save: SaveState; readOnly: boolean }) {
-  const { t, lang } = useI18n();
+  const { t, locale } = useI18n();
   if (readOnly) return null;
   const text =
     save.kind === "saving"
@@ -455,7 +455,7 @@ function SaveIndicator({ save, readOnly }: { save: SaveState; readOnly: boolean 
       : save.kind === "error"
         ? t("saveFailed")
         : save.kind === "saved"
-          ? t("savedAt", { time: save.at.toLocaleTimeString(lang === "te" ? "te-IN" : "en-IN", { hour: "2-digit", minute: "2-digit" }) })
+          ? t("savedAt", { time: save.at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) })
           : "";
   return (
     <span data-testid="save-state" className={`text-xs ${save.kind === "error" ? "text-red-600" : "text-neutral-500"}`}>

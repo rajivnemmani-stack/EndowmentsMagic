@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useI18n } from "@/modules/platform/client";
 
 /**
  * Small hand-built SVG charts for the EO dashboard (dataviz method: thin marks, recessive grid,
@@ -64,6 +65,7 @@ export function LineChart({ labels, series, height = 240, lastPartial = false }:
   /** the last point is a period still running: drawn dashed, labelled "so far" */
   lastPartial?: boolean;
 }) {
+  const { tr } = useI18n();
   const W = 720;
   const pad = { l: 56, r: 96, t: 12, b: 28 };
   const iw = W - pad.l - pad.r;
@@ -89,7 +91,7 @@ export function LineChart({ labels, series, height = 240, lastPartial = false }:
           y: `${(y(Math.max(...series.map((s) => s.values[hover]))) / height) * 100}%`,
           html: (
             <>
-              <div className="mb-1 font-semibold" style={{ color: INK.primary }}>{labels[hover]}{lastPartial && hover === labels.length - 1 ? " (so far)" : ""}</div>
+              <div className="mb-1 font-semibold" style={{ color: INK.primary }}>{labels[hover]}{lastPartial && hover === labels.length - 1 ? ` ${tr("(so far)")}` : ""}</div>
               {series.map((s) => (
                 <div key={s.name} className="flex items-center justify-between gap-4">
                   <span className="flex items-center gap-1.5" style={{ color: INK.secondary }}>
@@ -110,7 +112,7 @@ export function LineChart({ labels, series, height = 240, lastPartial = false }:
     <div className="relative">
       <Legend items={series} />
       <div className="relative">
-      <svg viewBox={`0 0 ${W} ${height}`} className="block h-auto w-full" role="img" aria-label={`Sales trend: ${series.map((s) => s.name).join(", ")}`}>
+      <svg viewBox={`0 0 ${W} ${height}`} className="block h-auto w-full" role="img" aria-label={tr("Sales trend: {names}", { names: series.map((s) => s.name).join(", ") })}>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke={t === 0 ? INK.axis : INK.grid} strokeWidth={1} />
@@ -118,7 +120,7 @@ export function LineChart({ labels, series, height = 240, lastPartial = false }:
           </g>
         ))}
         {labels.map((l, i) => (labels.length - 1 - i) % every === 0 && (
-          <text key={l} x={x(i)} y={height - 8} textAnchor="middle" fontSize={11} fill={INK.secondary}>{i === labels.length - 1 && lastPartial ? `${l} (so far)` : l}</text>
+          <text key={l} x={x(i)} y={height - 8} textAnchor="middle" fontSize={11} fill={INK.secondary}>{i === labels.length - 1 && lastPartial ? `${l} ${tr("(so far)")}` : l}</text>
         ))}
         {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={pad.t + ih} stroke={INK.axis} strokeWidth={1} />}
         {series.map((s) => (
@@ -149,6 +151,7 @@ export function BarList({ rows, format = (v: number) => inr(v) }: {
   rows: { key: string | number; label: string; value: number; color: string; target?: number | null; detail?: string }[];
   format?: (v: number) => string;
 }) {
+  const { tr } = useI18n();
   const max = Math.max(1, ...rows.flatMap((r) => [r.value, r.target ?? 0]));
   const [tip, setTip] = useState<number | null>(null);
   return (
@@ -163,7 +166,7 @@ export function BarList({ rows, format = (v: number) => inr(v) }: {
             {r.target != null && r.target > r.value && <span className="shrink-0" style={{ width: `${((r.target - r.value) / max) * 70}%` }} />}
             <span className="ml-2 whitespace-nowrap text-xs tabular-nums" style={{ color: INK.primary }}>{format(r.value)}</span>
             {r.target != null && r.target > 0 && (
-              <span aria-hidden className="absolute top-0 h-5 w-0.5" style={{ left: `${(r.target / max) * 70}%`, background: INK.primary }} title={`Target ${format(r.target)}`} />
+              <span aria-hidden className="absolute top-0 h-5 w-0.5" style={{ left: `${(r.target / max) * 70}%`, background: INK.primary }} title={tr("Target {amount}", { amount: format(r.target) })} />
             )}
           </span>
           {tip === i && r.detail && (

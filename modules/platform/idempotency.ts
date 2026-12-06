@@ -41,7 +41,8 @@ export async function atomicOnce<T>(me: Caller, key: string | null, action: stri
       .returning();
     if (!row) return (await stored(tx, me, key, action))!.response as T; // already done → replay
     const result = await fn(tx);
-    await tx.update(idempotencyKeys).set({ response: result as object }).where(eq(idempotencyKeys.id, row.id));
+    // an action that returns nothing is stored as null (undefined would leave nothing to set)
+    await tx.update(idempotencyKeys).set({ response: (result ?? null) as object }).where(eq(idempotencyKeys.id, row.id));
     return result;
   });
 }

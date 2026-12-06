@@ -5,7 +5,7 @@ import type { Actor } from "@/modules/identity";
 import { ApiError, getDb, idempotencyKey } from "@/modules/platform";
 import { formatRupees } from "@/modules/platform/client";
 import { CategoryInput, createCategory, createItem, createStorage, createUnit, deleteCategory, deleteItem, ItemInput, itemsForAdmin, reorderItems, StorageInput, UnitInput, updateCategory, updateItem, updateStorage, updateUnit } from "@/modules/catalog";
-import { ClientInput, createClient, createSupplier, listClients, listSuppliers, SupplierInput, updateClient, updateSupplier } from "@/modules/parties";
+import { ClientInput, createClient, createSupplier, listClientGroups, listClients, listSuppliers, SupplierInput, updateClient, updateSupplier } from "@/modules/parties";
 import { cancelDue, changeDueDate, getDue } from "@/modules/payments";
 import { priceHistory, revise, ReviseInput, withdraw } from "@/modules/pricing";
 import { activate, deleteBom, getBom, retire } from "@/modules/bom";
@@ -227,7 +227,8 @@ const vendorUpdate = defineAction({
 
 // ---------------- clients ----------------
 
-const clientSnap = (c: z.infer<typeof ClientInput>): Snapshot => ({
+const groupNames = async (orgId: number) => new Map((await listClientGroups(orgId)).map((g) => [g.id, g.name]));
+const clientSnap = (c: z.infer<typeof ClientInput>, groups: Map<number, string>): Snapshot => ({
   Name: c.name,
   "Contact person": c.contactPerson ?? null,
   Phone: c.phone ?? null,
@@ -236,6 +237,10 @@ const clientSnap = (c: z.infer<typeof ClientInput>): Snapshot => ({
   GSTIN: c.gstin ?? null,
   PAN: c.pan ?? null,
   "Usual days to pay": c.creditDays,
+  "Customer group": c.groupId === null ? null : (groups.get(c.groupId) ?? `#${c.groupId}`),
+  Reseller: yes(c.isReseller),
+  "Bills and reminders on WhatsApp": yes(c.whatsappOptIn),
+  "Reminders off": yes(c.remindersOff),
   Notes: c.notes ?? null,
   "In use": yes(c.active),
 });
@@ -244,7 +249,7 @@ const clientCreate = defineAction({
   operation: "create",
   permission: "payments.edit",
   schema: ClientInput,
-  describe: async (_me, c) => ({ title: `New client: ${c.name}`, ref: `new-client:${c.name.toLowerCase()}`, before: null, after: clientSnap(c) }),
+  describe: async (me, c) => ({ title: `New client: ${c.name}`, ref: `new-client:${c.name.toLowerCase()}`, before: null, after: clientSnap(c, await groupNames(me.orgId)) }),
   apply: async (me, c) => ({ client: await createClient(me, c) }),
 });
 const ClientChange = z.object({ id, input: ClientInput });
@@ -254,8 +259,9 @@ const clientUpdate = defineAction({
   permission: "payments.edit",
   schema: ClientChange,
   describe: async (me, p) => {
-    const cur = (await listClients(me.orgId)).find((c) => c.id === p.id) ?? notFound("Client");
-    return { title: `Change client: ${cur.name}`, ref: `client:${p.id}`, before: clientSnap(cur), after: clientSnap(p.input) };
+    const [all, groups] = await Promise.all([listClients(me.orgId), groupNames(me.orgId)]);
+    const cur = all.find((c) => c.id === p.id) ?? notFound("Client");
+    return { title: `Change client: ${cur.name}`, ref: `client:${p.id}`, before: clientSnap(cur, groups), after: clientSnap(p.input, groups) };
   },
   apply: async (me, p) => ({ client: await updateClient(me, p.id, p.input) }),
 });
@@ -312,12 +318,17 @@ const priceRevise = defineAction({
   permission: "prices.edit",
   schema: ReviseInput,
   describe: async (me, p) => {
-    const [m, history] = await Promise.all([itemsForAdmin(me), priceHistory(me)]);
-    const current = (itemId: number) => history.find((h) => h.itemId === itemId && h.state === "current")?.price ?? null;
+    const [m, history, groups] = await Promise.all([itemsForAdmin(me), priceHistory(me), listClientGroups(me.orgId)]);
+    // the group's own price (or the standard price it falls back to) before the change
+    const current = (itemId: number) =>
+      (p.groupId === null ? undefined : history.find((h) => h.itemId === itemId && h.groupId === p.groupId && h.state === "current"))?.price ??
+      history.find((h) => h.itemId === itemId && h.groupId === null && h.state === "current")?.price ??
+      null;
     const label = (itemId: number) => m.items.find((i) => i.id === itemId)?.name ?? `#${itemId}`;
+    const group = p.groupId === null ? null : (groups.find((g) => g.id === p.groupId) ?? notFound("Customer group"));
     const rows = p.prices.slice(0, 40);
     return {
-      title: `Selling price change from ${p.effectiveFrom} (${p.prices.length} product${p.prices.length === 1 ? "" : "s"})`,
+      title: `${group ? `${group.name}: selling` : "Selling"} price change from ${p.effectiveFrom} (${p.prices.length} product${p.prices.length === 1 ? "" : "s"})`,
       ref: null,
       before: Object.fromEntries(rows.map((x) => [label(x.itemId), current(x.itemId) === null ? null : formatRupees(current(x.itemId)!)])),
       after: Object.fromEntries(rows.map((x) => [label(x.itemId), formatRupees(x.price)])),

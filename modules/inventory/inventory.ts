@@ -93,12 +93,15 @@ async function materialValue(tx: Tx, orgId: number, doc: string): Promise<StockV
     .groupBy(stockMoves.itemId);
   const typeOf = new Map((await itemFacts(tx, orgId, { ids: byItem.map((r) => r.itemId) })).map((i) => [i.id, i.type]));
   const of = (t: ItemType) => r2(byItem.filter((r) => typeOf.get(r.itemId) === t).reduce((s, r) => s + Number(r.value), 0));
-  return { raw: of("raw_material"), packing: of("packing_material") };
+  // finished goods have a cost only when they were bought (made ones are valued at nothing)
+  return { raw: of("raw_material"), packing: of("packing_material"), goods: of("finished_good") };
 }
 
-async function publishMaterialsOut(tx: Tx, me: Actor, doc: string, date: string, reason: "production" | "issue" | "expiry" | "count") {
+type OutReason = "production" | "issue" | "sale" | "expiry" | "count";
+
+async function publishMaterialsOut(tx: Tx, me: Actor, doc: string, date: string, reason: OutReason) {
   const value = await materialValue(tx, me.orgId, doc);
-  if (value.raw || value.packing) await publish(tx, me, { type: "inventory.materials_out", date, ref: doc, reason, value });
+  if (value.raw || value.packing || value.goods) await publish(tx, me, { type: "inventory.materials_out", date, ref: doc, reason, value });
 }
 
 /** FEFO allocation for several items at once; reports shortages instead of failing. */
@@ -178,18 +181,22 @@ export async function usableStock(db: Executor, orgId: number, itemIds: number[]
 }
 
 /** Take stock out FEFO for several items under one document (e.g. a day's sales). All or nothing. */
-export async function stockOut(tx: Tx, me: Actor, input: { lines: { itemId: number; qty: number }[]; date: string; doc: string; note: string; shortageHint?: string }) {
+export async function stockOut(
+  tx: Tx,
+  me: Actor,
+  input: { lines: { itemId: number; qty: number }[]; date: string; doc: string; note: string; shortageHint?: string; reason?: "issue" | "sale" },
+) {
   assertNotFuture(input.date);
   await lockItems(tx, input.lines.map((l) => l.itemId));
   const plan = await allocate(tx, me.orgId, input.lines, input.date);
   const short = plan.filter((p) => p.available < p.wanted);
   if (short.length) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "");
   await insertMoves(tx, me, plan.flatMap((p) => p.allocations.map((a) => ({ lotId: a.lotId, itemId: p.itemId, type: "issue" as const, qty: -a.qty, date: input.date, doc: input.doc, note: input.note }))));
-  await publishMaterialsOut(tx, me, input.doc, input.date, "issue");
+  await publishMaterialsOut(tx, me, input.doc, input.date, input.reason ?? "issue");
 }
 
 /** Undo what a document (and any earlier put-backs of it) did, as a new document `${doc}-R<n>`. */
-export async function putBack(tx: Tx, me: Actor, input: { doc: string; attempt: number; date: string; note: string }) {
+export async function putBack(tx: Tx, me: Actor, input: { doc: string; attempt: number; date: string; note: string; reason?: "issue" | "sale" }) {
   const net = await tx
     .select({ lotId: stockMoves.lotId, itemId: stockMoves.itemId, qty: sql<string>`sum(${stockMoves.qty})` })
     .from(stockMoves)
@@ -198,7 +205,7 @@ export async function putBack(tx: Tx, me: Actor, input: { doc: string; attempt: 
   await lockItems(tx, [...new Set(net.map((r) => r.itemId))]);
   const doc = `${input.doc}-R${input.attempt}`;
   await insertMoves(tx, me, net.filter((r) => Number(r.qty) !== 0).map((r) => ({ lotId: r.lotId, itemId: r.itemId, type: "issue" as const, qty: -Number(r.qty), date: input.date, doc, note: input.note })));
-  await publishMaterialsOut(tx, me, doc, input.date, "issue");
+  await publishMaterialsOut(tx, me, doc, input.date, input.reason ?? "issue");
 }
 
 /** Any stock movement of these items with decimals? (see catalog FractionalQuantityCheck) */

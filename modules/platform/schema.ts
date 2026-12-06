@@ -1,8 +1,8 @@
-import type { OrgLabels } from "./types";
+import type { OrgLabels, OrgSettings } from "./types";
 import { index, integer, jsonb, pgEnum, pgTable, serial, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 
 /**
- * Core of a configurable ERP. Everything hangs off an organization (tenant); the business type
+ * Core of a configurable ERP. Everything hangs off an organization (entity) of a business (tenant); the business type
  * (temple, retail, restaurant, …) only picks defaults and wording — no module is temple-specific.
  *
  * Masters:   organizations → units, item_categories, items
@@ -11,8 +11,36 @@ import { index, integer, jsonb, pgEnum, pgTable, serial, text, timestamp, unique
  */
 export const orgTypeEnum = pgEnum("org_type", ["temple", "retail", "restaurant", "manufacturing", "other"]);
 
+// ---------------- businesses (tenants) ----------------
+/**
+ * A business (tenant): one customer of the platform, e.g. a temple trust or a trading shop.
+ * It owns one or more entities (organizations) and decides which modules they get (its plan).
+ * Nobody inside a business can see another business: a person's entities are limited to the
+ * business they are working in, and only platform operators can create businesses or change plans.
+ */
+export const tenantStatusEnum = pgEnum("tenant_status", ["active", "suspended"]);
+
+export const tenants = pgTable("tenants", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  /** the starting set of modules (see identity/plans.ts): temple, trade, custom */
+  plan: varchar("plan", { length: 32 }).notNull().default("temple"),
+  /** module keys switched on for this business (identity/plans.ts MODULE_KEYS) */
+  modules: jsonb("modules").$type<string[]>().notNull().default([]),
+  /** suspended = nobody can sign in to it (unpaid, closed…) */
+  status: tenantStatusEnum("status").notNull().default("active"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  createdBy: text("created_by").notNull().default("system"),
+  updatedBy: text("updated_by").notNull().default("system"),
+});
+
 export const organizations = pgTable("organizations", {
   id: serial("id").primaryKey(),
+  /** the business this entity belongs to */
+  tenantId: integer("tenant_id")
+    .notNull()
+    .references(() => tenants.id),
   name: text("name").notNull(),
   /** name in the local language (shown alongside, printed on forms) */
   nameLocal: text("name_local"),
@@ -23,6 +51,8 @@ export const organizations = pgTable("organizations", {
   bannerUrl: text("banner_url"),
   brandColor: varchar("brand_color", { length: 9 }),
   labels: jsonb("labels").$type<OrgLabels>().notNull().default({}),
+  /** behaviour settings (payment reminders…) */
+  settings: jsonb("settings").$type<OrgSettings>().notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   /** audit: username who created it ("system" = seeded) */

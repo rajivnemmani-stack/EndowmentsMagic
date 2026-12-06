@@ -6,7 +6,8 @@ import { amount, ApiError, assertNotFuture, day, getDb, nextDocNo, optionalText,
 import { r2 } from "@/modules/platform/client";
 import { partyFact, partyFacts, type PartyKind } from "@/modules/parties";
 import { accountFacts, post, reverse, voucherNumbers } from "@/modules/finance";
-import { duePayments, dues } from "./schema";
+import { creditScore, type CreditScore } from "./credit";
+import { duePayments, duePromises, dues } from "./schema";
 import type { DueDTO, DueDirection, DueStatus } from "./types";
 
 /**
@@ -105,6 +106,44 @@ export async function createDue(tx: Tx, me: Actor, input: z.infer<typeof DueInpu
   return { id: row.id, docNo };
 }
 
+/**
+ * A customer bill made elsewhere (billing) becomes money to receive. The bill already put it in
+ * the books (Dr customer, Cr sales), so no second entry; settling it works like any due.
+ */
+export async function trackReceivable(
+  tx: Tx,
+  me: Actor,
+  input: { clientId: number; billNo: string; description: string; billDate: string; dueDate: string; amount: number },
+): Promise<{ id: number; docNo: string }> {
+  if (input.dueDate < input.billDate) throw new ApiError(422, "bad_dates", "The due date can't be before the bill date");
+  await party(tx, me.orgId, "receive", input.clientId);
+  const docNo = await nextDocNo(tx, me.orgId, PREFIX.receive, input.billDate);
+  const [row] = await tx
+    .insert(dues)
+    .values({
+      orgId: me.orgId,
+      direction: "receive",
+      docNo,
+      clientId: input.clientId,
+      billNo: input.billNo,
+      description: input.description,
+      billDate: input.billDate,
+      dueDate: input.dueDate,
+      amount: String(r2(input.amount)),
+      sourceRef: input.billNo,
+      createdBy: me.username,
+      updatedBy: me.username,
+    })
+    .returning({ id: dues.id });
+  return { id: row.id, docNo };
+}
+
+/** The due of a customer bill (by the bill's number). */
+export async function dueForBill(db: Executor, orgId: number, billNo: string): Promise<{ id: number; status: DueStatus; paid: number } | null> {
+  const [d] = await db.select().from(dues).where(and(eq(dues.orgId, orgId), eq(dues.sourceRef, billNo)));
+  return d ? { id: d.id, status: d.status, paid: Number(d.paid) } : null;
+}
+
 /** Pay (or receive) part or all of what is left. */
 export async function settleDue(tx: Tx, me: Actor, dueId: number, input: z.infer<typeof SettleInput>): Promise<{ voucherNo: string; status: DueStatus }> {
   // lock the due: two people paying the same bill at once can't both go through
@@ -131,10 +170,102 @@ export async function settleDue(tx: Tx, me: Actor, dueId: number, input: z.infer
   return { voucherNo: v.voucherNo, status };
 }
 
+export const CustomerPaymentInput = z.object({
+  clientId: z.number().int().positive(),
+  paidOn: day,
+  amount,
+  cashAccountId: z.number().int().positive(),
+  instrumentRef: optionalText(60),
+  /** the bills this pays, in this order; none = oldest bill first */
+  dueIds: z.array(z.number().int().positive()).max(200).nullish(),
+});
+
+/**
+ * Money from a customer that may cover several bills: applied to the named bills, or else to the
+ * oldest open bills first (a bill they promised for later is still paid in date order). Each part
+ * is an ordinary receipt against its bill.
+ */
+export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<typeof CustomerPaymentInput>): Promise<{ applied: { dueId: number; docNo: string; amount: number }[] }> {
+  const open = await tx
+    .select()
+    .from(dues)
+    .where(and(eq(dues.orgId, me.orgId), eq(dues.direction, "receive"), eq(dues.clientId, input.clientId), inArray(dues.status, ["open", "part_paid"])))
+    .orderBy(asc(dues.billDate), asc(dues.id));
+  const order = input.dueIds?.length ? input.dueIds.map((id) => open.find((d) => d.id === id) ?? null) : open;
+  if (order.some((d) => d === null)) throw new ApiError(422, "bad_due", "One of the bills is not open for this customer");
+  const owed = r2(order.reduce((s, d) => s + Number(d!.amount) - Number(d!.paid), 0));
+  if (input.amount > owed + 0.001) throw new ApiError(422, "too_much", `The customer owes only ₹${owed}${input.dueIds?.length ? " on those bills" : ""}`);
+  let left = r2(input.amount);
+  const applied: { dueId: number; docNo: string; amount: number }[] = [];
+  for (const d of order) {
+    if (left <= 0) break;
+    const part = Math.min(left, r2(Number(d!.amount) - Number(d!.paid)));
+    if (part <= 0) continue;
+    await settleDue(tx, me, d!.id, { paidOn: input.paidOn, amount: part, cashAccountId: input.cashAccountId, instrumentRef: input.instrumentRef });
+    applied.push({ dueId: d!.id, docNo: d!.billNo ?? d!.docNo, amount: part });
+    left = r2(left - part);
+  }
+  return { applied };
+}
+
+/**
+ * The customer said when they will pay (to the owner, in the app, or on WhatsApp): no reminders
+ * for these bills before that day, a reminder on the day, then every few days. Kept in the
+ * promise history for the customer's reliability score. null clears the promise.
+ */
+export async function setPromise(
+  db: Executor,
+  orgId: number,
+  clientId: number,
+  promisedOn: string | null,
+  o: { source: "owner" | "customer" | "app"; by: string; today: string; dueIds?: number[] },
+): Promise<{ bills: number; owed: number }> {
+  if (promisedOn !== null && promisedOn < o.today) throw new ApiError(422, "past", "The promised day has already gone");
+  const rows = await db
+    .update(dues)
+    .set({ promisedOn, updatedBy: o.by, updatedAt: sql`now()` })
+    .where(and(eq(dues.orgId, orgId), eq(dues.direction, "receive"), eq(dues.clientId, clientId), inArray(dues.status, ["open", "part_paid"]), o.dueIds?.length ? inArray(dues.id, o.dueIds) : undefined))
+    .returning({ amount: dues.amount, paid: dues.paid });
+  const owed = r2(rows.reduce((s, r) => s + Number(r.amount) - Number(r.paid), 0));
+  if (promisedOn && rows.length) await db.insert(duePromises).values({ orgId, clientId, promisedOn, madeOn: o.today, owedThen: String(owed), source: o.source, createdBy: o.by });
+  return { bills: rows.length, owed };
+}
+
+/** Every customer's reliability (see credit.ts), by client id. */
+export async function creditScores(orgId: number, today: string): Promise<Map<number, CreditScore>> {
+  const db = await getDb();
+  const [all, promises] = await Promise.all([listDues(orgId, "receive"), db.select().from(duePromises).where(eq(duePromises.orgId, orgId))]);
+  const out = new Map<number, CreditScore>();
+  const ids = new Set([...all.map((d) => d.partyId), ...promises.map((p) => p.clientId)]);
+  for (const id of ids)
+    out.set(
+      id,
+      creditScore(
+        {
+          bills: all.filter((d) => d.partyId === id && d.status !== "cancelled").map((d) => ({ billDate: d.billDate, dueDate: d.dueDate, promisedOn: d.promisedOn, amount: d.amount, balance: d.balance, payments: d.payments })),
+          promises: promises.filter((p) => p.clientId === id).map((p) => ({ promisedOn: p.promisedOn, madeOn: p.madeOn, owedThen: Number(p.owedThen) })),
+        },
+        today,
+      ),
+    );
+  return out;
+}
+
+/** Note that a reminder went out for these dues. */
+export async function markReminded(db: Executor, orgId: number, dueIds: number[]): Promise<void> {
+  if (!dueIds.length) return;
+  await db
+    .update(dues)
+    .set({ reminderCount: sql`${dues.reminderCount} + 1`, lastRemindedAt: sql`now()` })
+    .where(and(eq(dues.orgId, orgId), inArray(dues.id, dueIds)));
+}
+
 /** Cancel a due recorded by mistake: its entry is reversed. Not once anything was paid against it. */
-export async function cancelDue(tx: Tx, me: Actor, dueId: number, reason: string): Promise<void> {
+export async function cancelDue(tx: Tx, me: Actor, dueId: number, reason: string, opts: { byBill?: boolean } = {}): Promise<void> {
   const d = await loadDue(tx, me.orgId, dueId);
   if (d.status === "cancelled") return;
+  // the bill made the entry and took the stock out, so only cancelling the bill undoes all of it
+  if (d.sourceRef && !opts.byBill) throw new ApiError(409, "from_bill", `This is bill ${d.sourceRef}. Cancel the bill instead.`);
   if (Number(d.paid) > 0) throw new ApiError(409, "has_payments", "Money was already paid against this due, so it can't be cancelled");
   if (d.voucherId) await reverse(tx, me, d.voucherId, `${d.docNo} cancelled: ${reason}`);
   await tx.update(dues).set({ status: "cancelled", updatedBy: me.username, updatedAt: sql`now()` }).where(eq(dues.id, dueId));
@@ -182,6 +313,10 @@ export async function listDues(orgId: number, direction: DueDirection | "all", o
     paid: Number(d.paid),
     balance: d.status === "cancelled" ? 0 : r2(Number(d.amount) - Number(d.paid)),
     status: d.status,
+    sourceRef: d.sourceRef,
+    promisedOn: d.promisedOn,
+    reminderCount: d.reminderCount,
+    lastRemindedAt: d.lastRemindedAt?.toISOString() ?? null,
     accountName: d.accountId ? (accts.get(d.accountId)?.name ?? null) : null,
     voucherNo: d.voucherId ? (vnos.get(d.voucherId) ?? null) : null,
     createdBy: d.createdBy,

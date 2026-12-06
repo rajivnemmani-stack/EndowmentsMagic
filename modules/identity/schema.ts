@@ -4,9 +4,9 @@ import { organizations } from "@/modules/platform/schema";
 
 // ---------------- users & access ----------------
 /**
- * Identity today = username (unique per organization, case-insensitive) + password, optional mobile.
- * Email / OTP / SSO can be added later as extra columns or a `user_identities` table without
- * touching roles, sessions or any module.
+ * Identity = username or email (both unique, case-insensitive) + password, optional mobile.
+ * Reset and invitation links are one-time tokens (auth_tokens). OTP / SSO can be added later
+ * without touching roles, sessions or any module.
  */
 export const roles = pgTable(
   "roles",
@@ -43,8 +43,12 @@ export const users = pgTable(
     /** login name, stored lowercase */
     username: varchar("username", { length: 32 }).notNull(),
     displayName: text("display_name").notNull(),
-    /** optional; unique per org when present (future: OTP login) */
+    /** optional; unique when present (WhatsApp: messages from this number act as this person) */
     phone: varchar("phone", { length: 15 }),
+    /** optional; unique when present, stored lowercase (sign-in, password reset, invitations) */
+    email: varchar("email", { length: 254 }),
+    /** runs the platform: creates businesses and switches their modules on or off */
+    isPlatformAdmin: boolean("is_platform_admin").notNull().default(false),
     roleId: integer("role_id")
       .notNull()
       .references(() => roles.id),
@@ -65,6 +69,7 @@ export const users = pgTable(
     // one login per person across all entities
     uniqueIndex("users_username_uq").on(t.username),
     uniqueIndex("users_phone_uq").on(t.phone),
+    uniqueIndex("users_email_uq").on(t.email),
     check("users_username_fmt", sql`${t.username} ~ '^[a-z0-9._-]{3,32}$'`),
   ],
 );
@@ -84,6 +89,24 @@ export const sessions = pgTable(
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("sessions_token_uq").on(t.tokenHash), index("sessions_user_idx").on(t.userId)],
+);
+
+/** One-time links sent by email: reset a forgotten password, or accept an invitation. */
+export const authTokens = pgTable(
+  "auth_tokens",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    purpose: varchar("purpose", { length: 16 }).notNull(),
+    /** sha256 of the token in the link */
+    tokenHash: varchar("token_hash", { length: 64 }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("auth_tokens_hash_uq").on(t.tokenHash), index("auth_tokens_user_idx").on(t.userId)],
 );
 
 // ---------------- multi-entity access ----------------

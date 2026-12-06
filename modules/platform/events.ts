@@ -14,12 +14,17 @@ export type DomainEvent =
       from: { kind: "vendor"; supplierId: number; name: string } | { kind: "donor"; name: string };
       value: StockValue;
     }
-  | { type: "inventory.materials_out"; date: string; ref: string; reason: "production" | "issue" | "expiry" | "count"; value: StockValue };
+  | { type: "inventory.materials_out"; date: string; ref: string; reason: "production" | "issue" | "sale" | "expiry" | "count"; value: StockValue }
+  /** goods sold to a customer on credit: the customer owes `amount` */
+  | { type: "billing.bill_posted"; date: string; ref: string; clientId: number; clientName: string; amount: number }
+  | { type: "billing.bill_cancelled"; ref: string };
 
 /** Value split by the stock account it belongs to. */
 export interface StockValue {
   raw: number;
   packing: number;
+  /** finished goods that carry a cost (bought for resale) */
+  goods: number;
 }
 
 /** Who caused the event, in which entity. */

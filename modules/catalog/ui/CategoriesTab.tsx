@@ -11,7 +11,7 @@ const input = "w-full rounded border border-neutral-300 px-2 py-1 text-sm";
 
 export function CategoriesTab({ data, setData, itemType, readOnly }: { data: Masters; setData: React.Dispatch<React.SetStateAction<Masters | null>>; itemType: ItemType; readOnly: boolean }) {
   const cats = data.categories.filter((c) => c.itemType === itemType);
-  const { t, langName } = useI18n();
+  const { t, tr, langName } = useI18n();
   const { can } = useSession();
   const [err, setErr] = useState<string | null>(null);
   const local = data.org.localLanguage;
@@ -27,7 +27,7 @@ export function CategoriesTab({ data, setData, itemType, readOnly }: { data: Mas
         : await api<{ category: CategoryDTO }>("/api/categories", "POST", { ...body, sortOrder: cats.length });
       setData((m) => m && { ...m, categories: id ? m.categories.map((c) => (c.id === id ? category : c)) : [...m.categories, category] });
     } catch (e) {
-      if (!sentForApproval(e)) setErr(errorText(e));
+      if (!sentForApproval(e)) setErr(tr(errorText(e)));
     }
   }
 
@@ -44,7 +44,7 @@ export function CategoriesTab({ data, setData, itemType, readOnly }: { data: Mas
           },
       );
     } catch (e) {
-      if (!sentForApproval(e)) setErr(errorText(e));
+      if (!sentForApproval(e)) setErr(tr(errorText(e)));
     }
   }
 

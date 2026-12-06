@@ -1,0 +1,32 @@
+/**
+ * Bill and reminder text the way a trader writes it on WhatsApp:
+ *   10 doz Rosewater 84*10=840
+ *   Total 2520 rs
+ *   3000 + 2520 = 5520 rs
+ *   Please make payment
+ * Pure functions (client-safe): the screens, the assistant and the reminders share them.
+ */
+const n = (v: number) => (Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100));
+const rs = (v: number) => `${Math.round(v * 100) / 100} rs`;
+
+/** "10 doz Rosewater 84*10=840" */
+export function billLine(name: string, qty: number, unit: string, rate: number): string {
+  return `${n(qty)} ${unit} ${name} ${n(rate)}*${n(qty)}=${n(Math.round(qty * rate * 100) / 100)}`;
+}
+
+/** A bill to send to the customer, with what they owed before it. */
+export function billMessage(b: { lines: { name: string; qty: number; unit: string; rate: number }[]; total: number; docNo?: string }, earlierBalances: number[] = []): string {
+  const out = [...b.lines.map((l) => billLine(l.name, l.qty, l.unit, l.rate)), "", `Total ${rs(b.total)}`];
+  if (earlierBalances.length) out.push("", `${[...earlierBalances, b.total].map(n).join(" + ")} = ${rs([...earlierBalances, b.total].reduce((s, v) => s + v, 0))}`);
+  if (b.docNo) out.push(`(${b.docNo})`);
+  out.push("", "Please make payment");
+  return out.join("\n");
+}
+
+/** A reminder listing every open bill and the total. */
+export function reminderMessage(name: string, open: { billNo: string; billDate: string; balance: number }[], promisedToday = false): string {
+  const total = open.reduce((s, o) => s + o.balance, 0);
+  const lines = open.map((o) => `${o.billNo} (${o.billDate}): ${rs(o.balance)}`);
+  const sum = open.length > 1 ? [`${open.map((o) => n(o.balance)).join(" + ")} = ${rs(total)}`] : [`Total ${rs(total)}`];
+  return [`Namaste ${name},`, ...(promisedToday ? ["As you said, today is the day for payment.", ""] : []), ...lines, "", ...sum, "", "Please make payment"].join("\n");
+}

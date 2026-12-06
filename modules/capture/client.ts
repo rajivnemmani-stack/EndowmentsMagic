@@ -4,3 +4,4 @@ export { loadPhoto, photoToDataUrl, photoToJpeg, readPrintedForm } from "./ocr/b
 export type { LoadedPhoto } from "./ocr/browser";
 export type { OcrRow } from "./types";
 export { PaperFormPage, PRINT_CSS } from "./ui/PaperForm";
+export { ocrReason } from "./ui/reasons";

@@ -26,6 +26,12 @@ export interface DueDTO {
   paid: number;
   balance: number;
   status: DueStatus;
+  /** the customer bill (billing) it came from, if any */
+  sourceRef: string | null;
+  /** the customer promised to pay on this day */
+  promisedOn: string | null;
+  reminderCount: number;
+  lastRemindedAt: string | null;
   /** what it is for; null = goods-receipt bill already in the books */
   accountName: string | null;
   voucherNo: string | null;

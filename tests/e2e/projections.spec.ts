@@ -1,10 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import { freshPeriod, handwriting, photographFilledForm } from "@/tests/e2e/helpers";
 
-async function addRow(page: Page, search: string, qty: string) {
+/** Type in the item search until its matches show (the box is cleared once the previous row is saved). */
+async function search(page: Page, text: string) {
+  await expect(async () => {
+    await page.getByRole("combobox").fill(text);
+    await expect(page.getByRole("option").first()).toBeVisible({ timeout: 1000 });
+  }).toPass();
+}
+
+async function addRow(page: Page, term: string, qty: string) {
   const combo = page.getByRole("combobox");
-  await combo.fill(search);
-  await expect(page.getByRole("option").first()).toBeVisible(); // matches shown (slow on a cold dev server)
+  await search(page, term);
   await combo.press("Enter"); // picks first match, jumps to qty
   await page.locator("input[data-qty]").fill(qty);
   await page.locator("input[data-qty]").press("Enter");
@@ -23,7 +30,7 @@ test("manual entry: add, validate, edit, delete+undo, totals, autosave", async (
   await expect(page.getByTestId("totals")).toHaveText("5,000 pcs · 120.50 kg");
 
   // validation: over max, and decimals are filtered for pcs items
-  await page.getByRole("combobox").fill("vada");
+  await search(page, "vada");
   await page.getByRole("combobox").press("Enter");
   await page.locator("input[data-qty]").fill("12.5");
   await expect(page.locator("input[data-qty]")).toHaveValue("125");
@@ -35,7 +42,7 @@ test("manual entry: add, validate, edit, delete+undo, totals, autosave", async (
   await expect(page.getByTestId("item-count")).toHaveText("3");
 
   // duplicate → jumps to existing row instead of adding
-  await page.getByRole("combobox").fill("laddu");
+  await search(page, "laddu");
   await page.getByRole("combobox").press("Enter");
   await expect(page.getByText("Laddu is already in the list")).toBeVisible();
   await expect(page.getByTestId("item-count")).toHaveText("3");

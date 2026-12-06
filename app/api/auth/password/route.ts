@@ -9,5 +9,5 @@ export const POST = guarded(
     const { current, next } = await body(req, z.object({ current: z.string().max(200), next: z.string().max(200) }));
     await changeOwnPassword(me, current, next);
   },
-  { allowPasswordChange: true },
+  { allowPasswordChange: true, allowSuspended: true },
 );

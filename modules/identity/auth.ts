@@ -101,7 +101,7 @@ async function sessionActor(): Promise<Actor | null> {
   if (Date.now() - row.s.lastSeenAt.getTime() > 3600_000) {
     await db
       .update(sessions)
-      .set({ lastSeenAt: sql`now()`, expiresAt: sql`now() + interval '${sql.raw(String(SESSION_DAYS))} days'` })
+      .set({ lastSeenAt: sql`now()`, expiresAt: sql`now() + make_interval(days => ${SESSION_DAYS})` })
       .where(eq(sessions.id, row.s.id));
   }
   return resolveActor(row.u, true);

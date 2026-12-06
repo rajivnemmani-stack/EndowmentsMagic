@@ -17,7 +17,7 @@ import type { Permission } from "@/modules/identity/client";
  * Add a report: append to REPORTS. (At scale, move heavy ones to SQL views / materialised tables.)
  */
 
-export interface ReportColumn {
+interface ReportColumn {
   key: string;
   label: string;
   kind: "text" | "qty" | "pct" | "money";

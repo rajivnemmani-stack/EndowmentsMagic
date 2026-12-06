@@ -1,6 +1,6 @@
 import "server-only";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { suppliers } from "@/modules/parties/schema";
+import { partyFacts } from "@/modules/parties";
 import { getDb, queryRows } from "@/modules/platform";
 import { r2 } from "@/modules/platform/client";
 import { accounts, voucherLines, vouchers } from "./schema";
@@ -25,16 +25,16 @@ export async function listVouchers(orgId: number, o: { from: string; to: string;
     .limit(o.limit ?? 2000);
   if (!vs.length) return [];
   const ls = await db
-    .select({ l: voucherLines, code: accounts.code, name: accounts.name, supplier: suppliers.name })
+    .select({ l: voucherLines, code: accounts.code, name: accounts.name })
     .from(voucherLines)
     .innerJoin(accounts, eq(accounts.id, voucherLines.accountId))
-    .leftJoin(suppliers, eq(suppliers.id, voucherLines.supplierId))
     .where(inArray(voucherLines.voucherId, vs.map((v) => v.id)))
     .orderBy(asc(voucherLines.id));
+  const vendors = await partyFacts(db, orgId, "supplier", ls.flatMap((x) => (x.l.supplierId ? [x.l.supplierId] : [])));
   return vs.map((v) => {
     const lines = ls
       .filter((x) => x.l.voucherId === v.id)
-      .map((x) => ({ accountId: x.l.accountId, code: x.code, account: x.name, debit: Number(x.l.debit), credit: Number(x.l.credit), supplier: x.supplier, note: x.l.note }));
+      .map((x) => ({ accountId: x.l.accountId, code: x.code, account: x.name, debit: Number(x.l.debit), credit: Number(x.l.credit), supplier: x.l.supplierId ? (vendors.get(x.l.supplierId)?.name ?? null) : null, note: x.l.note }));
     return {
       id: v.id, voucherNo: v.voucherNo, type: v.type, date: v.voucherDate, narration: v.narration, source: v.source, sourceRef: v.sourceRef, partyName: v.partyName, partyPan: v.partyPan,
       instrumentRef: v.instrumentRef, reversesId: v.reversesId, reversedById: v.reversedById, createdBy: v.createdBy, createdAt: v.createdAt.toISOString(),
@@ -65,15 +65,15 @@ export async function balancesByCode(orgIds: number[], from: string | null, to: 
 export async function vendorOutstanding(orgId: number, asOn: string) {
   const db = await getDb();
   const r = await queryRows<Record<string, string>>(db, sql`
-    select l.supplier_id, s.name, v.voucher_date::text as day, l.credit - l.debit as amt
+    select l.supplier_id, v.voucher_date::text as day, l.credit - l.debit as amt
     from voucher_lines l join vouchers v on v.id = l.voucher_id join accounts a on a.id = l.account_id
-      join suppliers s on s.id = l.supplier_id
-    where v.org_id = ${orgId} and a.system_key = 'creditors' and v.voucher_date <= ${asOn}
+    where l.supplier_id is not null and v.org_id = ${orgId} and a.system_key = 'creditors' and v.voucher_date <= ${asOn}
     order by v.voucher_date, v.id`);
+  const names = await partyFacts(db, orgId, "supplier", r.map((x) => Number(x.supplier_id)));
   const by = new Map<number, { supplierId: number; name: string; bills: { day: string; amt: number }[]; paid: number }>();
   for (const x of r) {
     const id = Number(x.supplier_id);
-    const e = by.get(id) ?? { supplierId: id, name: String(x.name), bills: [], paid: 0 };
+    const e = by.get(id) ?? { supplierId: id, name: names.get(id)?.name ?? "", bills: [], paid: 0 };
     const amt = Number(x.amt);
     if (amt > 0) e.bills.push({ day: String(x.day), amt });
     else e.paid += -amt;

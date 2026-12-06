@@ -1,9 +1,8 @@
 import "server-only";
-import { and, desc, eq, gte, inArray, like, lte, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { activeRecipes, materialsFor } from "@/modules/bom";
-import { getItem, itemNames, type ItemType } from "@/modules/catalog";
-import { items } from "@/modules/catalog/schema";
+import { getItem, itemFacts, itemNames, lockItems, type ItemType } from "@/modules/catalog";
 import { publish } from "@/modules/events";
 import type { Actor } from "@/modules/identity";
 import { addDays, q3, r2, type StockValue, todayIST } from "@/modules/platform/client";
@@ -75,11 +74,6 @@ async function lotBalances(db: Executor, orgId: number, itemIds: number[]): Prom
 
 const toLotBalance = (l: Lot): LotBalance => ({ lotId: l.id, balance: l.balance, expiryDate: l.expiryDate, receivedOn: l.receivedOn });
 
-/** Serialise concurrent stock changes per item (real row locks on Postgres). */
-async function lockItems(tx: Tx, itemIds: number[]) {
-  if (itemIds.length) await tx.select({ id: items.id }).from(items).where(inArray(items.id, itemIds)).for("update");
-}
-
 type Move = { lotId: number; itemId: number; type: MoveType; qty: number; date: string; doc: string; note?: string | null; bomId?: number | null };
 
 async function insertMoves(tx: Tx, me: Actor, rows: Move[]) {
@@ -91,14 +85,14 @@ async function insertMoves(tx: Tx, me: Actor, rows: Move[]) {
 
 /** Value of the materials a document took out (+) or brought back (−), at each batch's cost. */
 async function materialValue(tx: Tx, orgId: number, doc: string): Promise<StockValue> {
-  const rows = await tx
-    .select({ type: items.itemType, value: sql<string>`coalesce(sum(-${stockMoves.qty} * ${stockLots.unitCost}), 0)` })
+  const byItem = await tx
+    .select({ itemId: stockMoves.itemId, value: sql<string>`coalesce(sum(-${stockMoves.qty} * ${stockLots.unitCost}), 0)` })
     .from(stockMoves)
     .innerJoin(stockLots, eq(stockLots.id, stockMoves.lotId))
-    .innerJoin(items, eq(items.id, stockMoves.itemId))
-    .where(and(eq(stockMoves.orgId, orgId), eq(stockMoves.docNo, doc), ne(items.itemType, "finished_good")))
-    .groupBy(items.itemType);
-  const of = (t: ItemType) => r2(Number(rows.find((r) => r.type === t)?.value ?? 0));
+    .where(and(eq(stockMoves.orgId, orgId), eq(stockMoves.docNo, doc)))
+    .groupBy(stockMoves.itemId);
+  const typeOf = new Map((await itemFacts(tx, orgId, { ids: byItem.map((r) => r.itemId) })).map((i) => [i.id, i.type]));
+  const of = (t: ItemType) => r2(byItem.filter((r) => typeOf.get(r.itemId) === t).reduce((s, r) => s + Number(r.value), 0));
   return { raw: of("raw_material"), packing: of("packing_material") };
 }
 
@@ -307,7 +301,7 @@ export async function writeOffExpired(tx: Tx, me: Actor, input: z.infer<typeof W
 export async function stockOverview(me: Actor, type: ItemType): Promise<StockRowDTO[]> {
   const db = await getDb();
   const today = todayIST();
-  const its = await db.select().from(items).where(and(eq(items.orgId, me.orgId), eq(items.itemType, type)));
+  const its = await itemFacts(db, me.orgId, { type });
   const lots = await lotBalances(db, me.orgId, its.map((i) => i.id));
   return its.map((it) => {
     const mine = lots.filter((l) => l.itemId === it.id && l.balance > 0);
@@ -332,7 +326,7 @@ export async function listLots(me: Actor, o: { itemId?: number; expiredOnly?: bo
   const db = await getDb();
   const ids = o.itemId
     ? [o.itemId]
-    : (await db.select({ id: items.id }).from(items).where(and(eq(items.orgId, me.orgId), o.type ? eq(items.itemType, o.type) : undefined))).map((r) => r.id);
+    : (await itemFacts(db, me.orgId, { type: o.type })).map((r) => r.id);
   const today = todayIST();
   return (await lotBalances(db, me.orgId, ids))
     .filter((l) => l.balance > 0 && (!o.expiredOnly || isExpired(l.expiryDate, today)))
@@ -342,16 +336,17 @@ export async function listLots(me: Actor, o: { itemId?: number; expiredOnly?: bo
 
 export async function listMoves(me: Actor, o: { itemId?: number; type?: ItemType; from?: string; to?: string; limit?: number }): Promise<MoveDTO[]> {
   const db = await getDb();
+  const ofType = o.type && !o.itemId ? (await itemFacts(db, me.orgId, { type: o.type })).map((i) => i.id) : null;
+  if (ofType?.length === 0) return [];
   const rows = await db
     .select({ m: stockMoves, lotNo: stockLots.lotNo })
     .from(stockMoves)
     .innerJoin(stockLots, eq(stockLots.id, stockMoves.lotId))
-    .innerJoin(items, eq(items.id, stockMoves.itemId))
     .where(
       and(
         eq(stockMoves.orgId, me.orgId),
         o.itemId ? eq(stockMoves.itemId, o.itemId) : undefined,
-        o.type ? eq(items.itemType, o.type) : undefined,
+        ofType ? inArray(stockMoves.itemId, ofType) : undefined,
         o.from ? gte(stockMoves.moveDate, o.from) : undefined,
         o.to ? lte(stockMoves.moveDate, o.to) : undefined,
       ),
@@ -381,4 +376,12 @@ export async function productionRunsByBom(db: Executor, bomIds: number[]): Promi
     .where(inArray(stockMoves.bomId, bomIds))
     .groupBy(stockMoves.bomId);
   return new Map(rows.map((r) => [Number(r.bomId), Number(r.n)]));
+}
+
+/** Lot number and expiry by lot id (read model for documents that created the lots). */
+export async function lotFacts(db: Executor, ids: number[]): Promise<Map<number, { lotNo: string; expiryDate: string | null }>> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return new Map();
+  const rows = await db.select({ id: stockLots.id, lotNo: stockLots.lotNo, expiryDate: stockLots.expiryDate }).from(stockLots).where(inArray(stockLots.id, unique));
+  return new Map(rows.map((r) => [r.id, { lotNo: r.lotNo, expiryDate: r.expiryDate }]));
 }

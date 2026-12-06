@@ -1,8 +1,7 @@
 import "server-only";
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
-import { ApiError, type Executor, getDb } from "@/modules/platform";
+import { and, asc, eq, inArray, or } from "drizzle-orm";
+import { ApiError, type Executor, getDb, type Tx } from "@/modules/platform";
 import { items, units } from "./schema";
-import { todayIST } from "@/modules/platform/client";
 import type { ItemType, ItemDTO, UnitDTO } from "./types";
 
 /**
@@ -19,8 +18,6 @@ export async function listItems(
     .select({
       item: items,
       unit: units,
-      // selling price in effect today (price master: latest revision on or before today)
-      price: sql<string | null>`(select p.price from item_prices p where p.item_id = ${items.id} and p.effective_from <= ${todayIST()} order by p.effective_from desc limit 1)`,
     })
     .from(items)
     .innerJoin(units, eq(units.id, items.unitId))
@@ -36,7 +33,7 @@ export async function listItems(
       ),
     )
     .orderBy(asc(items.sortOrder), asc(items.id));
-  return rows.map(({ item, unit, price }) => ({
+  return rows.map(({ item, unit }) => ({
     id: item.id,
     itemType: item.itemType,
     code: item.code,
@@ -50,7 +47,6 @@ export async function listItems(
     sortOrder: item.sortOrder,
     shelfLifeDays: item.shelfLifeDays,
     storageId: item.storageId,
-    salePrice: price === null ? null : Number(price),
     purchasePrice: item.purchasePrice === null ? null : Number(item.purchasePrice),
     preferredSupplierId: item.preferredSupplierId,
     updatedBy: item.updatedBy,
@@ -80,4 +76,49 @@ export async function itemNames(db: Executor, orgId: number, ids: number[]): Pro
   if (!ids.length) return new Map();
   const rows = await db.select({ id: items.id, name: items.name }).from(items).where(and(eq(items.orgId, orgId), inArray(items.id, ids)));
   return new Map(rows.map((r) => [r.id, r.name]));
+}
+
+/** What other modules need to know about items (read model): never their table. */
+export interface ItemFact {
+  id: number;
+  name: string;
+  type: ItemType;
+  unit: string;
+  allowDecimal: boolean;
+  active: boolean;
+  sortOrder: number;
+  purchasePrice: number | null;
+  preferredSupplierId: number | null;
+  shelfLifeDays: number | null;
+}
+
+/** Items of the entity by any mix of ids, type and names (all optional, combined with AND). */
+export async function itemFacts(db: Executor, orgId: number, f: { ids?: number[]; type?: ItemType; names?: string[] } = {}): Promise<ItemFact[]> {
+  if (f.ids?.length === 0 || f.names?.length === 0) return [];
+  const rows = await db
+    .select({ i: items, unit: units.code, allowDecimal: units.allowDecimal })
+    .from(items)
+    .innerJoin(units, eq(units.id, items.unitId))
+    .where(and(eq(items.orgId, orgId), f.ids ? inArray(items.id, f.ids) : undefined, f.type ? eq(items.itemType, f.type) : undefined, f.names ? inArray(items.name, f.names) : undefined))
+    .orderBy(asc(items.sortOrder), asc(items.id));
+  return rows.map(({ i, unit, allowDecimal }) => ({
+    id: i.id,
+    name: i.name,
+    type: i.itemType,
+    unit,
+    allowDecimal,
+    active: i.active,
+    sortOrder: i.sortOrder,
+    purchasePrice: i.purchasePrice === null ? null : Number(i.purchasePrice),
+    preferredSupplierId: i.preferredSupplierId,
+    shelfLifeDays: i.shelfLifeDays,
+  }));
+}
+
+/**
+ * Row-lock items for the rest of the transaction, so stock moves of the same items queue up
+ * instead of racing (used by inventory before FEFO allocation).
+ */
+export async function lockItems(tx: Tx, ids: number[]): Promise<void> {
+  if (ids.length) await tx.select({ id: items.id }).from(items).where(inArray(items.id, ids)).for("update");
 }

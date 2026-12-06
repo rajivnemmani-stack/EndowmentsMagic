@@ -1,8 +1,7 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Actor } from "@/modules/identity";
-import { suppliers } from "@/modules/parties/schema";
+import { partyFact } from "@/modules/parties";
 import { amount, ApiError, optionalText, pan, type Tx } from "@/modules/platform";
 import { accountMap, post, type PostLine } from "./ledger";
 
@@ -44,7 +43,7 @@ export async function postMoney(tx: Tx, me: Actor, input: z.infer<typeof MoneyIn
     let other: PostLine;
     let party = input.partyName;
     if (input.supplierId) {
-      const [s] = await tx.select().from(suppliers).where(and(eq(suppliers.id, input.supplierId), eq(suppliers.orgId, me.orgId)));
+      const s = await partyFact(tx, me.orgId, "supplier", input.supplierId);
       if (!s) throw new ApiError(422, "bad_vendor", "Vendor not found");
       other = { key: "creditors", debit: input.amount, supplierId: s.id };
       party = party ?? s.name;

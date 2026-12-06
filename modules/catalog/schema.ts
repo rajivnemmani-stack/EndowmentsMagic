@@ -98,8 +98,6 @@ export const items = pgTable(
     shelfLifeDays: integer("shelf_life_days"),
     /** default storage location */
     storageId: integer("storage_id").references(() => storageLocations.id),
-    /** finished goods: selling price per unit (pre-fills daily sales) */
-    salePrice: numeric("sale_price", { precision: 12, scale: 2 }),
     /** materials: who we usually buy from (groups the purchase plan into orders) */
     preferredSupplierId: integer("preferred_supplier_id"),
     /** materials: usual purchase price per unit (pre-fills purchase orders) */

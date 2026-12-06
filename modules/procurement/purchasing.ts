@@ -3,14 +3,13 @@ import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ApiError, assertNotFuture, day, type Executor, getDb, nextDocNo, optionalText, pan, phone, rate as money, stockQty as qty, type Tx } from "@/modules/platform";
 import { activeRecipes, materialsFor } from "@/modules/bom";
-import { items, units } from "@/modules/catalog/schema";
+import { itemFacts } from "@/modules/catalog";
 import { publish } from "@/modules/events";
 import type { Actor } from "@/modules/identity";
-import { stockIn, usableStock } from "@/modules/inventory";
-import { suppliers } from "@/modules/parties/schema";
+import { lotFacts, stockIn, usableStock } from "@/modules/inventory";
+import { partyFact } from "@/modules/parties";
 import { projectedQty } from "@/modules/planning";
 import { q3, r2, todayIST } from "@/modules/platform/client";
-import { stockLots } from "@/modules/inventory/schema";
 import { goodsReceipts, grnLines, poLines, purchaseOrders } from "./schema";
 import type { GrnDTO, PlanRowDTO, PoDTO, PoStatus, PurchasePlanDTO } from "./types";
 
@@ -44,14 +43,7 @@ export async function purchasePlan(me: Actor, period: string): Promise<PurchaseP
   const onOrder = new Map(onOrderRows.map((r) => [r.itemId, Number(r.open)]));
 
   const materialIds = [...new Set([...need.keys(), ...onOrder.keys()])];
-  const mats = materialIds.length
-    ? await db
-        .select({ id: items.id, supplierId: items.preferredSupplierId, allowDecimal: units.allowDecimal, sortOrder: items.sortOrder, type: items.itemType })
-        .from(items)
-        .innerJoin(units, eq(units.id, items.unitId))
-        .where(inArray(items.id, materialIds))
-    : [];
-  const stock = await usableStock(db, me.orgId, materialIds);
+  const [mats, stock] = await Promise.all([itemFacts(db, me.orgId, { ids: materialIds }), usableStock(db, me.orgId, materialIds)]);
   const rows: PlanRowDTO[] = mats
     .filter((m) => need.has(m.id))
     .map((m) => {
@@ -61,7 +53,7 @@ export async function purchasePlan(me: Actor, period: string): Promise<PurchaseP
       const open = q3(onOrder.get(m.id) ?? 0);
       let toBuy = Math.max(0, required - inStock - open);
       toBuy = m.allowDecimal ? Math.ceil(toBuy * 100) / 100 : Math.ceil(toBuy - 1e-9);
-      return { itemId: m.id, required, inStock, onOrder: open, toBuy, supplierId: m.supplierId, usedFor: [...n.usedFor].map(([itemId, q]) => ({ itemId, qty: q3(q) })) };
+      return { itemId: m.id, required, inStock, onOrder: open, toBuy, supplierId: m.preferredSupplierId, usedFor: [...n.usedFor].map(([itemId, q]) => ({ itemId, qty: q3(q) })) };
     })
     .sort((a, b) => b.toBuy - a.toBuy || (mats.find((m) => m.id === a.itemId)!.sortOrder - mats.find((m) => m.id === b.itemId)!.sortOrder));
 
@@ -92,7 +84,7 @@ export const PlanOrdersInput = z.object({
 });
 
 async function assertSupplier(db: Executor, orgId: number, id: number) {
-  const [s] = await db.select().from(suppliers).where(and(eq(suppliers.id, id), eq(suppliers.orgId, orgId)));
+  const s = await partyFact(db, orgId, "supplier", id);
   if (!s) throw new ApiError(422, "bad_supplier", "Pick a supplier");
   return s;
 }
@@ -100,7 +92,7 @@ async function assertSupplier(db: Executor, orgId: number, id: number) {
 async function assertMaterials(db: Executor, orgId: number, lines: { itemId: number }[]) {
   const ids = lines.map((l) => l.itemId);
   if (new Set(ids).size !== ids.length) throw new ApiError(422, "duplicate", "An item appears twice in the order");
-  const found = await db.select({ id: items.id, type: items.itemType, price: items.purchasePrice }).from(items).where(and(eq(items.orgId, orgId), inArray(items.id, ids)));
+  const found = await itemFacts(db, orgId, { ids });
   if (found.length !== ids.length) throw new ApiError(422, "bad_item", "Unknown item");
   return new Map(found.map((f) => [f.id, f]));
 }
@@ -116,7 +108,7 @@ async function insertPo(tx: Tx, me: Actor, input: z.infer<typeof PoInput>) {
     .returning();
   await tx.insert(poLines).values(
     input.lines.map((l, i) => {
-      const rate = l.rate ?? (known.get(l.itemId)?.price != null ? Number(known.get(l.itemId)!.price) : null);
+      const rate = l.rate ?? known.get(l.itemId)?.purchasePrice ?? null;
       return { poId: po.id, itemId: l.itemId, qty: String(q3(l.qty)), rate: rate === null ? null : String(rate), position: i };
     }),
   );
@@ -348,7 +340,7 @@ export async function receiveDirect(tx: Tx, me: Actor, input: z.infer<typeof Dir
     from: supplier ? { kind: "vendor", supplierId: supplier.id, name: supplier.name } : { kind: "donor", name: donor!.name },
     note: `${supplier ? supplier.name : `Donation from ${donor!.name}`}${input.invoiceNo ? ` · bill ${input.invoiceNo}` : ""}`,
     lines: input.lines.map((l) => {
-      const price = known.get(l.itemId)?.price;
+      const price = known.get(l.itemId)?.purchasePrice;
       // donors: only what the user typed (an estimate); vendors: typed price, else the usual price
       return { itemId: l.itemId, poLineId: null, qty: l.qty, rate: l.rate ?? (supplier && price != null ? Number(price) : null), lotNo: l.lotNo, expiryDate: l.expiryDate };
     }),
@@ -369,7 +361,7 @@ async function recordReceipt(
     lines: { itemId: number; poLineId: number | null; qty: number; rate: number | null; lotNo?: string | null; expiryDate?: string | null }[];
   },
 ) {
-  const types = new Map((await tx.select({ id: items.id, type: items.itemType }).from(items).where(and(eq(items.orgId, me.orgId), inArray(items.id, r.lines.map((l) => l.itemId))))).map((t) => [t.id, t.type]));
+  const types = new Map((await itemFacts(tx, me.orgId, { ids: r.lines.map((l) => l.itemId) })).map((t) => [t.id, t.type]));
   const value = { raw: 0, packing: 0 };
   for (const l of r.lines) {
     const lot = await stockIn(tx, me, { itemId: l.itemId, qty: l.qty, date: r.date, doc: r.grnNo, note: r.note, lotNo: l.lotNo, expiryDate: l.expiryDate ?? null, unitCost: l.rate });
@@ -418,14 +410,14 @@ export async function getGrn(me: Actor, id: number): Promise<GrnDTO> {
 
 async function toGrnDTOs(db: Executor, rows: (typeof goodsReceipts.$inferSelect)[]): Promise<GrnDTO[]> {
   if (!rows.length) return [];
-  const lines = await db
-    .select({ grnId: grnLines.grnId, itemId: grnLines.itemId, qty: grnLines.qty, rate: grnLines.rate, lotNo: stockLots.lotNo, expiryDate: stockLots.expiryDate })
-    .from(grnLines)
-    .innerJoin(stockLots, eq(stockLots.id, grnLines.lotId))
-    .where(inArray(grnLines.grnId, rows.map((r) => r.id)))
-    .orderBy(asc(grnLines.id));
   const poIds = rows.map((r) => r.poId).filter((x): x is number => x !== null);
-  const pos = poIds.length ? await db.select({ id: purchaseOrders.id, poNo: purchaseOrders.poNo }).from(purchaseOrders).where(inArray(purchaseOrders.id, poIds)) : [];
+  const [lineRows, pos] = await Promise.all([
+    db.select().from(grnLines).where(inArray(grnLines.grnId, rows.map((r) => r.id))).orderBy(asc(grnLines.id)),
+    poIds.length ? db.select({ id: purchaseOrders.id, poNo: purchaseOrders.poNo }).from(purchaseOrders).where(inArray(purchaseOrders.id, poIds)) : [],
+  ]);
+  const lots = await lotFacts(db, lineRows.map((l) => l.lotId));
+  // every receipt line created its lot (foreign key), so the lot is always there
+  const lines = lineRows.map((l) => ({ ...l, ...lots.get(l.lotId)! }));
   return rows.map((g) => ({
     id: g.id,
     grnNo: g.grnNo,

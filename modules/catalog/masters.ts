@@ -4,8 +4,7 @@ import { z } from "zod";
 import { ApiError, type Executor, getDb, getOrg, optionalText, requiredText, type Who } from "@/modules/platform";
 import { usedItemIds, type FractionalQuantityCheck } from "./usage";
 import { itemCategories, items, storageLocations, units } from "./schema";
-import { suppliers } from "@/modules/parties/schema";
-import { listSuppliers } from "@/modules/parties";
+import { listSuppliers, partyFact } from "@/modules/parties";
 import { listItems, listUnits } from "./queries";
 import type { CategoryDTO, ItemDTO, StorageDTO, UnitDTO } from "./types";
 import type { OrgDTO } from "@/modules/platform/client";
@@ -102,20 +101,17 @@ export async function itemsForAdmin(me: Who): Promise<MastersBundle> {
 
 async function assertRefs(orgId: number, unitId: number, categoryId: number | null, storageId: number | null = null, supplierId: number | null = null) {
   const db = await getDb();
-  const [u] = await db.select().from(units).where(and(eq(units.id, unitId), eq(units.orgId, orgId)));
-  if (!u) throw new ApiError(422, "bad_unit", "Pick a unit");
-  if (categoryId) {
-    const [c] = await db.select().from(itemCategories).where(and(eq(itemCategories.id, categoryId), eq(itemCategories.orgId, orgId)));
-    if (!c) throw new ApiError(422, "bad_category", "Unknown category");
-  }
-  if (supplierId) {
-    const [sp] = await db.select().from(suppliers).where(and(eq(suppliers.id, supplierId), eq(suppliers.orgId, orgId)));
-    if (!sp) throw new ApiError(422, "bad_supplier", "Unknown supplier");
-  }
-  if (storageId) {
-    const [st] = await db.select().from(storageLocations).where(and(eq(storageLocations.id, storageId), eq(storageLocations.orgId, orgId)));
-    if (!st) throw new ApiError(422, "bad_storage", "Unknown storage location");
-  }
+  // independent checks: run them together
+  const [u, c, st, sp] = await Promise.all([
+    db.select({ id: units.id }).from(units).where(and(eq(units.id, unitId), eq(units.orgId, orgId))),
+    categoryId ? db.select({ id: itemCategories.id }).from(itemCategories).where(and(eq(itemCategories.id, categoryId), eq(itemCategories.orgId, orgId))) : [true],
+    storageId ? db.select({ id: storageLocations.id }).from(storageLocations).where(and(eq(storageLocations.id, storageId), eq(storageLocations.orgId, orgId))) : [true],
+    supplierId ? partyFact(db, orgId, "supplier", supplierId) : true,
+  ]);
+  if (!u.length) throw new ApiError(422, "bad_unit", "Pick a unit");
+  if (!c.length) throw new ApiError(422, "bad_category", "Unknown category");
+  if (!sp) throw new ApiError(422, "bad_supplier", "Unknown supplier");
+  if (!st.length) throw new ApiError(422, "bad_storage", "Unknown storage location");
 }
 
 export async function createItem(me: Who, input: z.infer<typeof ItemInput>): Promise<ItemDTO> {

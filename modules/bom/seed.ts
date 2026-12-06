@@ -1,6 +1,5 @@
 import "server-only";
-import { eq } from "drizzle-orm";
-import { items } from "@/modules/catalog/schema";
+import { itemFacts } from "@/modules/catalog";
 import type { Executor } from "@/modules/platform";
 import { bomLines, boms } from "./schema";
 
@@ -12,7 +11,7 @@ interface RecipeSeed {
 
 /** Active recipes by product / material name (demo / onboarding). */
 export async function seedRecipes(db: Executor, orgId: number, recipes: RecipeSeed[]): Promise<void> {
-  const all = await db.select({ id: items.id, name: items.name, type: items.itemType }).from(items).where(eq(items.orgId, orgId));
+  const all = await itemFacts(db, orgId);
   const find = (name: string, product: boolean) => all.find((i) => i.name === name && (i.type === "finished_good") === product);
   for (const r of recipes) {
     const product = find(r.product, true);

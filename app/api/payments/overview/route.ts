@@ -5,8 +5,7 @@ import { listDues } from "@/modules/payments";
 
 /** GET — every due, both ways, for the payments dashboard. */
 const load = guarded("payments.view", async (_req, me) => {
-  const [receive, pay] = await Promise.all([listDues(me.orgId, "receive"), listDues(me.orgId, "pay")]);
-  return { dues: [...receive, ...pay] };
+  return { dues: await listDues(me.orgId, "all") };
 });
 
 export async function GET(req: Request) {

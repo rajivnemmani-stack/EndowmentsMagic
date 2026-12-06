@@ -4,7 +4,7 @@ import "server-only";
 export { copyCatalog } from "./copy";
 export { CategoryInput, createCategory, createItem, createStorage, createUnit, deleteCategory, deleteItem, ItemInput, itemsForAdmin, reorderItems, StorageInput, UnitInput, updateCategory, updateItem, updateStorage, updateUnit } from "./masters";
 export { ORG_PRESETS } from "./presets";
-export { activeItems, getItem, itemNames, listItems, listUnits } from "./queries";
+export { activeItems, getItem, itemFacts, itemNames, listItems, listUnits, lockItems } from "./queries";
 export { seedCatalogPreset, seedItems, setUsualVendor } from "./seed";
 export type { ItemSeed } from "./seed";
 export type { ItemType } from "./types";

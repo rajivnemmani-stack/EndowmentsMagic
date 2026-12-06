@@ -105,6 +105,25 @@ describe("architecture", () => {
     expect(bad).toEqual([]);
   });
 
+  it("a module reads other modules' data through their public API, never their tables", () => {
+    // schema files may reference foreign tables (foreign keys); the reporting read side (insights)
+    // and start-up / demo data (onboarding) may read across; everyone else asks the owner.
+    const READ_SIDE = new Set(["insights", "onboarding"]);
+    const owner = new Map<string, string>();
+    for (const { rel, own, src } of sources) if (own && rel.endsWith("/schema.ts")) for (const m of src.matchAll(/pgTable\(\s*"([a-z_]+)"/g)) owner.set(m[1], own);
+    const bad: string[] = [];
+    for (const { rel, own, src } of sources) {
+      if (!own || READ_SIDE.has(own) || rel.endsWith("/schema.ts") || rel.includes("/ui/")) continue;
+      for (const m of src.matchAll(/from\s+"@\/modules\/([a-z-]+)\/schema"/g)) if (m[1] !== own && m[1] !== "platform") bad.push(`${rel}: imports ${m[1]}'s tables`);
+      for (const q of src.matchAll(/sql`([^`]*)`/g))
+        for (const t of q[1].matchAll(/\b(?:from|join)\s+([a-z_]+)/gi)) {
+          const o = owner.get(t[1]);
+          if (o && o !== own && o !== "platform") bad.push(`${rel}: raw SQL reads ${o}'s ${t[1]}`);
+        }
+    }
+    expect(bad).toEqual([]);
+  });
+
   it("server entries are marked server-only", () => {
     const bad = sources.filter((s) => /modules\/[a-z-]+\/index\.ts$/.test(s.rel) && !s.src.includes('import "server-only"')).map((s) => s.rel);
     expect(bad).toEqual([]);

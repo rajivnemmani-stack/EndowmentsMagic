@@ -35,8 +35,23 @@ The app is a **modular monolith**: one deployable Next.js app split into busines
 1. **Public entries only.** Another module imports `@/modules/x` (server API, marked `server-only`),
    `@/modules/x/client` (screens, types, pure helpers) or `@/modules/x/schema` (tables). Never deep
    files. Inside a module, use relative imports.
-2. **One writer per table.** Only the owning module inserts, updates or deletes its rows. Read-only
-   joins to a *lower* module's tables are allowed (reports, look-ups).
+2. **Each module owns its tables, for writing *and* reading.** Only the owner inserts, updates or
+   deletes its rows, and other modules read its data through its published read model, never its
+   tables:
+
+   | Owner | Read model (server API) |
+   | --- | --- |
+   | `catalog` | `itemFacts(db, orgId, { ids?, type?, names? })`, `lockItems(tx, ids)`, `getItem`, `itemNames` |
+   | `parties` | `partyFacts(db, orgId, "supplier" \| "client", ids)`, `partyFact(...)` |
+   | `finance` | `accountFacts(db, orgId, ids)`, `voucherNumbers(db, orgId, ids)` |
+   | `inventory` | `lotFacts(db, ids)`, `usableStock`, `availability` |
+
+   Each takes an executor (`db` or an open transaction), so callers stay atomic, and returns plain
+   facts, so the owner can change its tables freely. Lists fetch their rows first, then all the
+   names they need from the owners **in parallel** (`Promise.all`), one query per owner.
+   Exceptions: `schema.ts` files may reference foreign tables (foreign keys keep the data
+   consistent), and the reporting read side (`insights`) and start-up / demo data (`onboarding`)
+   may read across. The test checks Drizzle imports *and* table names inside raw SQL.
 3. **Upward needs go through events or ports**, never imports:
    - *Events* (`platform/events.ts` → `modules/events`): `sales.day_closed`, `sales.day_reopened`,
      `procurement.goods_received`, `inventory.materials_out`. Finance listens and posts vouchers
@@ -56,6 +71,21 @@ The app is a **modular monolith**: one deployable Next.js app split into busines
      server).
 
    The build never opens the database.
+
+## Design principles in this codebase
+
+The code is functional TypeScript (modules of functions and plain data), not class hierarchies, so
+SOLID is applied at the module level:
+
+- **Single responsibility:** one business capability per module; inside it, one concern per file
+  (e.g. `payments/due-life.ts` is pure maths, `dues.ts` the use cases, `ui/` the screens).
+- **Open / closed:** new behaviour is added by registering, not editing: event listeners
+  (`modules/events`), controlled changes (`app/api/_approvals.ts`), menu entries, chart rows.
+- **Liskov:** every executor (`db` or transaction) is interchangeable for every read model.
+- **Interface segregation:** read models return small purpose-built facts (`ItemFact`,
+  `PartyFact`), not whole rows; client and server entries are separate (`client.ts` / `index.ts`).
+- **Dependency inversion:** lower modules declare ports (`FractionalQuantityCheck`, `RecipeRuns`);
+  higher modules implement them; `app/api/_ports.ts` wires them.
 
 ## Approval workflow (maker → Executive Officer)
 

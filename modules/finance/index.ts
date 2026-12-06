@@ -8,3 +8,4 @@ export { lockedUpTo, post, reverse } from "./ledger";
 export { MoneyInput, postMoney } from "./money";
 export { onEvent } from "./posting-rules";
 export { balanceSheet, bookEntities, incomeExpenditure, ledger, receiptsPayments, trialBalance, vendorsReport } from "./statements";
+export { accountFacts, voucherNumbers } from "./lookups";

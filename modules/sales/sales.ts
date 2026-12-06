@@ -3,7 +3,7 @@ import { pricesOn } from "@/modules/pricing";
 import { and, asc, between, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ApiError, assertNotFuture, type Executor, getDb, type Tx } from "@/modules/platform";
-import { items } from "@/modules/catalog/schema";
+import { itemFacts } from "@/modules/catalog";
 import { salesDays, salesLines } from "./schema";
 import type { Actor } from "@/modules/identity";
 import { isDay, q3, r2 } from "@/modules/platform/client";
@@ -90,14 +90,11 @@ export async function saveDay(me: Actor, date: string, input: z.infer<typeof Sal
   if (new Set(ids).size !== ids.length) throw new ApiError(422, "duplicate", "A product appears twice");
   const db = await getDb();
   if (ids.length) {
-    const found = await db
-      .select({ id: items.id, type: items.itemType, unit: sql<boolean>`(select allow_decimal from units where units.id = ${items.unitId})`, name: items.name })
-      .from(items)
-      .where(and(eq(items.orgId, me.orgId), inArray(items.id, ids)));
+    const found = await itemFacts(db, me.orgId, { ids });
     if (found.length !== ids.length || found.some((f) => f.type !== "finished_good")) throw new ApiError(422, "bad_item", "Only finished goods can be sold");
     for (const l of input.lines) {
       const f = found.find((x) => x.id === l.itemId)!;
-      if (!f.unit && !Number.isInteger(l.qty)) throw new ApiError(422, "whole_only", `${f.name}: whole numbers only`);
+      if (!f.allowDecimal && !Number.isInteger(l.qty)) throw new ApiError(422, "whole_only", `${f.name}: whole numbers only`);
     }
   }
   // no rate typed → the price in force on the sale date (price master)

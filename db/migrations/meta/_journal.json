@@ -92,6 +92,13 @@
       "when": 1796579646619,
       "tag": "0012_clients_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796584043264,
+      "tag": "0013_drop_legacy_sale_price",
+      "breakpoints": true
     }
   ]
 }

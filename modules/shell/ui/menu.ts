@@ -6,7 +6,7 @@ import type { MsgKey } from "@/modules/platform/client";
  * daily work first (Sales, Stock, Purchases), then money (Accounts, Reports), set-up last.
  * Each entry is shown only to roles that may open it; a group with one visible entry is a plain link.
  */
-export interface MenuLink {
+interface MenuLink {
   href: string;
   label: MsgKey;
   /** null = everyone signed in */

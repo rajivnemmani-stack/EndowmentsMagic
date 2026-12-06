@@ -4,9 +4,8 @@ import { z } from "zod";
 import type { Actor } from "@/modules/identity";
 import { amount, ApiError, assertNotFuture, day, getDb, nextDocNo, optionalText, type Executor, type Tx } from "@/modules/platform";
 import { r2 } from "@/modules/platform/client";
-import { clients, suppliers } from "@/modules/parties/schema";
-import { post, reverse } from "@/modules/finance";
-import { accounts, vouchers } from "@/modules/finance/schema";
+import { partyFact, partyFacts, type PartyKind } from "@/modules/parties";
+import { accountFacts, post, reverse, voucherNumbers } from "@/modules/finance";
 import { duePayments, dues } from "./schema";
 import type { DueDTO, DueDirection, DueStatus } from "./types";
 
@@ -47,15 +46,16 @@ export const SettleInput = z.object({
 const PREFIX: Record<DueDirection, string> = { pay: "DP", receive: "DR" };
 const statusFor = (amt: number, paid: number): DueStatus => (paid <= 0 ? "open" : paid >= amt ? "settled" : "part_paid");
 
+const KIND: Record<DueDirection, PartyKind> = { pay: "supplier", receive: "client" };
+
 async function party(db: Executor, orgId: number, direction: DueDirection, id: number) {
-  const table = direction === "pay" ? suppliers : clients;
-  const [p] = await db.select({ id: table.id, name: table.name, active: table.active }).from(table).where(and(eq(table.id, id), eq(table.orgId, orgId)));
+  const p = await partyFact(db, orgId, KIND[direction], id);
   if (!p) throw new ApiError(422, "bad_party", direction === "pay" ? "Vendor not found" : "Client not found");
   return p;
 }
 
 async function account(db: Executor, orgId: number, id: number) {
-  const [a] = await db.select().from(accounts).where(and(eq(accounts.id, id), eq(accounts.orgId, orgId)));
+  const a = (await accountFacts(db, orgId, [id])).get(id);
   if (!a || !a.active) throw new ApiError(422, "bad_account", "Pick an account that is in use");
   return a;
 }
@@ -150,34 +150,30 @@ export async function changeDueDate(me: Actor, dueId: number, dueDate: string): 
 }
 
 /** Dues of one kind (newest bills last-due first), with their payments. */
-export async function listDues(orgId: number, direction: DueDirection, o: { id?: number } = {}): Promise<DueDTO[]> {
+export async function listDues(orgId: number, direction: DueDirection | "all", o: { id?: number } = {}): Promise<DueDTO[]> {
   const db = await getDb();
   const rows = await db
-    .select({ d: dues, supplier: suppliers.name, supplierPhone: suppliers.phone, client: clients.name, clientPhone: clients.phone, account: accounts.name, voucherNo: vouchers.voucherNo })
+    .select()
     .from(dues)
-    .leftJoin(suppliers, eq(suppliers.id, dues.supplierId))
-    .leftJoin(clients, eq(clients.id, dues.clientId))
-    .leftJoin(accounts, eq(accounts.id, dues.accountId))
-    .leftJoin(vouchers, eq(vouchers.id, dues.voucherId))
-    .where(and(eq(dues.orgId, orgId), eq(dues.direction, direction), o.id ? eq(dues.id, o.id) : undefined))
+    .where(and(eq(dues.orgId, orgId), direction === "all" ? undefined : eq(dues.direction, direction), o.id ? eq(dues.id, o.id) : undefined))
     .orderBy(asc(dues.dueDate), desc(dues.id));
-  const ids = rows.map((r) => r.d.id);
-  const pays = ids.length
-    ? await db
-        .select({ p: duePayments, cash: accounts.name, voucherNo: vouchers.voucherNo })
-        .from(duePayments)
-        .innerJoin(accounts, eq(accounts.id, duePayments.cashAccountId))
-        .innerJoin(vouchers, eq(vouchers.id, duePayments.voucherId))
-        .where(inArray(duePayments.dueId, ids))
-        .orderBy(asc(duePayments.paidOn), asc(duePayments.id))
-    : [];
-  return rows.map(({ d, ...x }) => ({
+  const ids = rows.map((d) => d.id);
+  const pays = ids.length ? await db.select().from(duePayments).where(inArray(duePayments.dueId, ids)).orderBy(asc(duePayments.paidOn), asc(duePayments.id)) : [];
+  // names from their owners, all at once
+  const [vendors, clients, accts, vnos] = await Promise.all([
+    partyFacts(db, orgId, "supplier", rows.flatMap((d) => (d.supplierId ? [d.supplierId] : []))),
+    partyFacts(db, orgId, "client", rows.flatMap((d) => (d.clientId ? [d.clientId] : []))),
+    accountFacts(db, orgId, [...rows.flatMap((d) => (d.accountId ? [d.accountId] : [])), ...pays.map((p) => p.cashAccountId)]),
+    voucherNumbers(db, orgId, [...rows.flatMap((d) => (d.voucherId ? [d.voucherId] : [])), ...pays.map((p) => p.voucherId)]),
+  ]);
+  const partyOf = (d: (typeof rows)[number]) => (d.supplierId ? vendors.get(d.supplierId) : clients.get(d.clientId!));
+  return rows.map((d) => ({
     id: d.id,
     direction: d.direction,
     docNo: d.docNo,
     partyId: (d.supplierId ?? d.clientId)!,
-    partyName: (x.supplier ?? x.client)!,
-    partyPhone: x.supplierPhone ?? x.clientPhone,
+    partyName: partyOf(d)?.name ?? "",
+    partyPhone: partyOf(d)?.phone ?? null,
     billNo: d.billNo,
     description: d.description,
     billDate: d.billDate,
@@ -186,22 +182,21 @@ export async function listDues(orgId: number, direction: DueDirection, o: { id?:
     paid: Number(d.paid),
     balance: d.status === "cancelled" ? 0 : r2(Number(d.amount) - Number(d.paid)),
     status: d.status,
-    accountName: x.account,
-    voucherNo: x.voucherNo,
+    accountName: d.accountId ? (accts.get(d.accountId)?.name ?? null) : null,
+    voucherNo: d.voucherId ? (vnos.get(d.voucherId) ?? null) : null,
     createdBy: d.createdBy,
     createdAt: d.createdAt.toISOString(),
     updatedBy: d.updatedBy,
     updatedAt: d.updatedAt.toISOString(),
     payments: pays
-      .filter((y) => y.p.dueId === d.id)
-      .map((y) => ({ id: y.p.id, paidOn: y.p.paidOn, amount: Number(y.p.amount), cashAccount: y.cash, voucherNo: y.voucherNo, instrumentRef: y.p.instrumentRef, createdBy: y.p.createdBy })),
+      .filter((p) => p.dueId === d.id)
+      .map((p) => ({ id: p.id, paidOn: p.paidOn, amount: Number(p.amount), cashAccount: accts.get(p.cashAccountId)?.name ?? "", voucherNo: vnos.get(p.voucherId) ?? "", instrumentRef: p.instrumentRef, createdBy: p.createdBy })),
   }));
 }
 
 /** One due (for approval requests and the detail view). */
 export async function getDue(orgId: number, id: number): Promise<DueDTO> {
-  const [pay, rec] = await Promise.all([listDues(orgId, "pay", { id }), listDues(orgId, "receive", { id })]);
-  const d = pay[0] ?? rec[0];
+  const [d] = await listDues(orgId, "all", { id });
   if (!d) throw new ApiError(404, "not_found", "Due not found");
   return d;
 }

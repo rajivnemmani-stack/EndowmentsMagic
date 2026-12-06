@@ -5,3 +5,5 @@ export { copySuppliers } from "./copy";
 export { seedSuppliers } from "./seed";
 export { ClientInput, createClient, listClients, updateClient } from "./clients";
 export { createSupplier, listSuppliers, SupplierInput, updateSupplier } from "./suppliers";
+export { partyFact, partyFacts } from "./lookups";
+export type { PartyKind } from "./lookups";

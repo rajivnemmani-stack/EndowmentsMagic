@@ -1,4 +1,4 @@
-export type BomStatus = "draft" | "active" | "archived";
+type BomStatus = "draft" | "active" | "archived";
 
 export interface BomLineDTO {
   /** raw or packing material; qty is in its unit */

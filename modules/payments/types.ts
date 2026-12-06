@@ -1,7 +1,7 @@
 export type DueDirection = "pay" | "receive";
 export type DueStatus = "open" | "part_paid" | "settled" | "cancelled";
 
-export interface DuePaymentDTO {
+interface DuePaymentDTO {
   id: number;
   paidOn: string;
   amount: number;

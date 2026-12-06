@@ -1,6 +1,6 @@
 export type PoStatus = "draft" | "ordered" | "partly_received" | "received" | "cancelled";
 
-export interface PoLineDTO {
+interface PoLineDTO {
   id: number;
   itemId: number;
   qty: number;

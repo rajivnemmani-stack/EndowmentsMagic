@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ApiError, type Executor, getDb } from "@/modules/platform";
 import { bomLines, boms } from "./schema";
-import { items } from "@/modules/catalog/schema";
+import { itemFacts } from "@/modules/catalog";
 import type { Actor } from "@/modules/identity";
 import type { BomDTO, BomSummaryDTO } from "./types";
 
@@ -100,9 +100,9 @@ export async function bomsForItem(me: Actor, itemId: number, runsOf: RecipeRuns)
 /** Start a new draft version (copy of `fromBomId`, or of the active version, or empty). Returns the existing draft if there is one. */
 export async function createDraft(me: Actor, itemId: number, runsOf: RecipeRuns, fromBomId?: number): Promise<BomDTO> {
   const db = await getDb();
-  const [product] = await db.select().from(items).where(and(eq(items.id, itemId), eq(items.orgId, me.orgId)));
+  const [product] = await itemFacts(db, me.orgId, { ids: [itemId] });
   if (!product) throw new ApiError(404, "not_found", "Product not found");
-  if (product.itemType !== "finished_good") throw new ApiError(422, "not_product", "Bills of materials are for finished goods");
+  if (product.type !== "finished_good") throw new ApiError(422, "not_product", "Bills of materials are for finished goods");
 
   const versions = await db.select().from(boms).where(eq(boms.itemId, itemId)).orderBy(desc(boms.version));
   const existingDraft = versions.find((b) => b.status === "draft");
@@ -141,11 +141,11 @@ export async function saveDraft(me: Actor, bomId: number, input: z.infer<typeof 
   const ids = input.lines.map((l) => l.componentId);
   if (new Set(ids).size !== ids.length) throw new ApiError(422, "duplicate", "A material appears twice — combine it into one line");
   if (ids.length) {
-    const comps = await db.select().from(items).where(and(eq(items.orgId, me.orgId), inArray(items.id, ids)));
+    const comps = await itemFacts(db, me.orgId, { ids });
     for (const id of ids) {
       const c = comps.find((x) => x.id === id);
       if (!c) throw new ApiError(422, "unknown_component", `Unknown material ${id}`);
-      if (!(COMPONENT_TYPES as readonly string[]).includes(c.itemType))
+      if (!(COMPONENT_TYPES as readonly string[]).includes(c.type))
         throw new ApiError(422, "bad_component", `${c.name} is not a raw or packing material`);
     }
   }
@@ -181,11 +181,8 @@ export async function activate(me: Actor, bomId: number): Promise<void> {
   const bom = await loadBom(me.orgId, bomId);
   if (bom.status !== "draft") throw new ApiError(409, "not_draft", "Only a draft can be activated");
   const db = await getDb();
-  const lines = await db
-    .select({ name: items.name, active: items.active })
-    .from(bomLines)
-    .innerJoin(items, eq(items.id, bomLines.componentId))
-    .where(eq(bomLines.bomId, bomId));
+  const ids = (await db.select({ id: bomLines.componentId }).from(bomLines).where(eq(bomLines.bomId, bomId))).map((l) => l.id);
+  const lines = await itemFacts(db, me.orgId, { ids });
   if (!lines.length) throw new ApiError(422, "empty", "Add at least one material before activating");
   const inactive = lines.filter((l) => !l.active).map((l) => l.name);
   if (inactive.length) throw new ApiError(422, "inactive_component", `Inactive materials: ${inactive.join(", ")} — replace or reactivate them`);

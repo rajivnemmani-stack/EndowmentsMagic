@@ -1,9 +1,9 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ApiError, getDb } from "@/modules/platform";
 import { itemPrices } from "./schema";
-import { items } from "@/modules/catalog/schema";
+import { itemFacts } from "@/modules/catalog";
 import type { Actor } from "@/modules/identity";
 import { isDay, todayIST } from "@/modules/platform/client";
 
@@ -73,7 +73,7 @@ export async function revise(me: Actor, input: z.infer<typeof ReviseInput>): Pro
   const db = await getDb();
   const ids = input.prices.map((p) => p.itemId);
   if (new Set(ids).size !== ids.length) throw new ApiError(422, "duplicate", "A product appears twice");
-  const found = await db.select({ id: items.id, type: items.itemType }).from(items).where(and(eq(items.orgId, me.orgId), inArray(items.id, ids)));
+  const found = await itemFacts(db, me.orgId, { ids });
   if (found.length !== ids.length || found.some((f) => f.type !== "finished_good")) throw new ApiError(422, "bad_item", "Prices are for finished goods only");
   await db
     .insert(itemPrices)

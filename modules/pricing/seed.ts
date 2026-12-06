@@ -1,6 +1,5 @@
 import "server-only";
-import { and, eq, inArray } from "drizzle-orm";
-import { items } from "@/modules/catalog/schema";
+import { itemFacts } from "@/modules/catalog";
 import type { Executor } from "@/modules/platform";
 import { itemPrices } from "./schema";
 
@@ -8,7 +7,7 @@ import { itemPrices } from "./schema";
 export async function seedPrices(db: Executor, orgId: number, prices: Record<string, number>, effectiveFrom: string): Promise<void> {
   const names = Object.keys(prices);
   if (!names.length) return;
-  const fg = await db.select({ id: items.id, name: items.name }).from(items).where(and(eq(items.orgId, orgId), eq(items.itemType, "finished_good"), inArray(items.name, names)));
+  const fg = await itemFacts(db, orgId, { type: "finished_good", names });
   if (!fg.length) return;
   await db
     .insert(itemPrices)

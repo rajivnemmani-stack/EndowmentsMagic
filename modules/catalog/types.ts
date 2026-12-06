@@ -46,7 +46,6 @@ export interface ItemDTO extends Audit {
   shelfLifeDays: number | null;
   storageId: number | null;
   /** finished goods: selling price per unit */
-  salePrice: number | null;
   /** materials: usual purchase price per unit and supplier */
   purchasePrice: number | null;
   preferredSupplierId: number | null;

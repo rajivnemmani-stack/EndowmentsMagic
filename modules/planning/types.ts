@@ -1,9 +1,9 @@
 import type { OrgDTO } from "@/modules/platform/client";
 import type { UnitDTO, ItemDTO } from "@/modules/catalog/client";
 
-export type LineSource = "manual" | "form_ocr" | "ai_ocr";
+type LineSource = "manual" | "form_ocr" | "ai_ocr";
 
-export type SheetStatus = "draft" | "submitted";
+type SheetStatus = "draft" | "submitted";
 
 export interface LineDTO {
   itemId: number;

@@ -3,6 +3,9 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ItemDTO, useMasters } from "@/modules/catalog/client";
+
+/** a product with the selling price in force on the day (price master) */
+type PricedItem = ItemDTO & { salePrice: number | null };
 import { addDays, emailText, errorText, formatNumber, isDay, itemNames, QueuedOffline, scoped, send, sentForApproval, todayIST, useI18n, whatsappText } from "@/modules/platform/client";
 import { RequirePermission, useSession } from "@/modules/identity/client";
 import type { SalesDayDTO, SalesDaySummaryDTO, SalesShortageDTO } from "../types";
@@ -130,7 +133,7 @@ function DateBar({ date, today, days, go }: { date: string; today: string; days:
   );
 }
 
-function Sheet({ day, products, orgName, onChanged, onRead }: { day: SalesDayDTO; products: ItemDTO[]; orgName: string; onChanged: () => Promise<void>; onRead: () => void }) {
+function Sheet({ day, products, orgName, onChanged, onRead }: { day: SalesDayDTO; products: PricedItem[]; orgName: string; onChanged: () => Promise<void>; onRead: () => void }) {
   const { lang, unitLabel } = useI18n();
   const { can, me } = useSession();
   const closed = day.status === "closed";
@@ -162,7 +165,7 @@ function Sheet({ day, products, orgName, onChanged, onRead }: { day: SalesDayDTO
     rowsRef.current = rows;
   });
 
-  const rateOf = (it: ItemDTO, r?: Row) => (r && r.rate !== "" ? Number(r.rate) : (it.salePrice ?? 0));
+  const rateOf = (it: PricedItem, r?: Row) => (r && r.rate !== "" ? Number(r.rate) : (it.salePrice ?? 0));
   const lines = products
     .map((it) => ({ it, r: rows[it.id] }))
     .filter(({ r }) => r && Number(r.qty) > 0)

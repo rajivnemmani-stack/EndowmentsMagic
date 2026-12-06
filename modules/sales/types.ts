@@ -1,5 +1,5 @@
 // ---------------- daily sales ----------------
-export interface SalesLineDTO {
+interface SalesLineDTO {
   itemId: number;
   qty: number;
   rate: number | null;

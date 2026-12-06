@@ -37,7 +37,7 @@ export interface VoucherDTO {
   total: number;
 }
 
-export type ReportKind = "tb" | "ie" | "rp" | "bs" | "ledger" | "vendors" | "daybook";
+type ReportKind = "tb" | "ie" | "rp" | "bs" | "ledger" | "vendors" | "daybook";
 export interface Line { code: string; name: string; group: string; type: AccountType; values: number[]; total: number }
 export interface Section { title: string; lines: Line[]; values: number[]; total: number }
 export interface Statement {

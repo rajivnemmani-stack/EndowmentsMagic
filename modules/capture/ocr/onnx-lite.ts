@@ -60,12 +60,12 @@ class Reader {
 
 const utf8 = new TextDecoder();
 
-export interface Tensor {
+interface Tensor {
   name: string;
   dims: number[];
   data: Float32Array;
 }
-export interface OnnxNode {
+interface OnnxNode {
   opType: string;
   name: string;
   inputs: string[];

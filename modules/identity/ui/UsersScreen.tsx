@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { ApiRejected, AuditLine, type EntityDTO, errorText, fillNodes, inputClass, msg, QueuedOffline, send, useI18n, useJson } from "@/modules/platform/client";
+import { ApiRejected, AuditLine, type EntityDTO, errorText, fillNodes, inputClass, msg, QueuedOffline, send, sendNow, useI18n, useJson } from "@/modules/platform/client";
 import { PERMISSIONS } from "../permissions";
 import { AccessMatrix } from "./AccessMatrix";
 import { RequirePermission, useSession } from "./session";
@@ -35,7 +35,9 @@ function Users() {
   const setTab = (k: Tab) => router.replace(`/users?tab=${k}`);
   const { me, can } = useSession();
   const { tr } = useI18n();
-  const showEntities = can("entities.manage") || (me?.entities.length ?? 0) > 1;
+  // temples run several units (temple / annadanam / goshala); a business has its one shop, and the
+  // "new unit" form makes temple units, so the tab is only for temples (or someone already in several)
+  const showEntities = (me?.org.orgType === "temple" && can("entities.manage")) || (me?.entities.length ?? 0) > 1;
 
 
   return (
@@ -51,7 +53,7 @@ function Users() {
       {error && <p role="alert" className="m-4 rounded bg-red-50 p-3 text-red-700">{tr(error)}</p>}
       {me && tab !== "entities" && (
         <p className="border-b border-neutral-200 bg-orange-50 px-4 py-1.5 text-xs text-orange-900">
-          {fillNodes(tr("Showing people and roles of {name}. Each temple / entity has its own users' access and roles."), { name: <b>{tr(me.entity.name)}</b> })}
+          {fillNodes(me.org.orgType === "temple" ? tr("Showing people and roles of {name}. Each temple / entity has its own users' access and roles.") : tr("Showing people and roles of {name}."), { name: <b>{tr(me.entity.name)}</b> })}
         </p>
       )}
       {tab === "entities" && <EntitiesTab />}
@@ -84,7 +86,7 @@ function UsersTab({ users, roles, onChange }: { users: UserDTO[]; roles: RoleDTO
       <section className="flex min-w-0 flex-1 flex-col bg-white">
         <div className="flex items-center gap-3 border-b border-neutral-200 px-4 py-2">
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search name, username, mobile or email…")} className="w-72 rounded border border-neutral-300 px-2 py-1.5 text-sm" />
-          <button type="button" onClick={() => setAdding((v) => !v)} data-testid="add-existing-user" className="ml-auto rounded border border-neutral-300 px-3 py-1.5 text-sm" title={tr("Someone who already has a login at another temple")}>
+          <button type="button" onClick={() => setAdding((v) => !v)} data-testid="add-existing-user" className="ml-auto rounded border border-neutral-300 px-3 py-1.5 text-sm" title={me?.org.orgType === "temple" ? tr("Someone who already has a login at another temple") : tr("Someone who already has a login elsewhere")}>
             {tr("+ Add existing user")}
           </button>
           <button type="button" onClick={() => setEditing("new")} data-testid="new-user" className="rounded bg-brand px-3 py-1.5 text-sm font-semibold text-white">{tr("+ New user")}</button>
@@ -159,6 +161,7 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
   const [busy, setBusy] = useState(false);
   const role = roles.find((r) => r.id === f.roleId);
   const { tr } = useI18n();
+  const temple = useSession().me?.org.orgType === "temple";
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -166,7 +169,8 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
     setErr(null);
     try {
       if (user) await send(`/api/users/${user.id}`, "PUT", { displayName: f.displayName, phone: f.phone, email: f.email, roleId: f.roleId, active: f.active }, `Update user ${user.username}`);
-      else await send("/api/users", "POST", { username: f.username, displayName: f.displayName, phone: f.phone, email: f.email, roleId: f.roleId, password: f.password, mustChangePassword: true }, `Create user ${f.username}`);
+      // carries a password: sent now, never kept in the browser's offline queue
+      else await sendNow("/api/users", "POST", { username: f.username, displayName: f.displayName, phone: f.phone, email: f.email, roleId: f.roleId, password: f.password, mustChangePassword: true });
       await onDone();
     } catch (e2) {
       setErr(tr(e2 instanceof QueuedOffline || e2 instanceof ApiRejected ? e2.message : errorText(e2)));
@@ -176,10 +180,11 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
   }
 
   async function reset() {
-    if (!user || f.password.length < 8) return setErr(tr("Type a temporary password (at least 8 characters) first"));
+    if (!user || f.password.length < 8) return setErr(isMe ? tr("Type the new password (at least 8 characters) first") : tr("Type a temporary password (at least 8 characters) first"));
     try {
-      await send(`/api/users/${user.id}/password`, "POST", { password: f.password, mustChangePassword: true }, `Reset password for ${user.username}`);
-      setOk(tr("Temporary password set. Tell {name} to sign in with it — they'll be asked to choose their own.", { name: user.displayName }));
+      await sendNow(`/api/users/${user.id}/password`, "POST", { password: f.password, mustChangePassword: true });
+      // your own password is yours at once; for someone else it is temporary until they choose theirs
+      setOk(isMe ? tr("Password changed. Use it the next time you sign in.") : tr("Temporary password set. Tell {name} to sign in with it — they'll be asked to choose their own.", { name: user.displayName }));
       setF({ ...f, password: "" });
     } catch (e2) {
       setErr(tr(errorText(e2)));
@@ -224,20 +229,20 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-0.5" disabled={isMe} checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} name="active" />
             <span>
-              {tr("Can work in this temple")}
-              <span className="block text-xs text-neutral-500">{tr("Untick to remove their access here (their other temples are not affected)")}</span>
+              {temple ? tr("Can work in this temple") : tr("Can work in this business")}
+              <span className="block text-xs text-neutral-500">{temple ? tr("Untick to remove their access here (their other temples are not affected)") : tr("Untick to remove their access here")}</span>
             </span>
           </label>
         )}
         <label className="block text-sm">
-          <span className="mb-1 block text-neutral-600">{user ? tr("New temporary password") : tr("Temporary password *")}</span>
-          <input type="text" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} className={`${inputClass} font-mono`} name="password"
-            required={!user} minLength={user ? undefined : 8} placeholder={tr("at least 8 characters")} autoComplete="off" />
-          <span className="mt-1 block text-xs text-neutral-500">{tr("They will be asked to choose their own password the first time they sign in.")}</span>
+          <span className="mb-1 block text-neutral-600">{isMe ? tr("New password") : user ? tr("New temporary password") : tr("Temporary password *")}</span>
+          <input type={isMe ? "password" : "text"} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} className={`${inputClass} font-mono`} name="password"
+            required={!user} minLength={user ? undefined : 8} placeholder={tr("at least 8 characters")} autoComplete={isMe ? "new-password" : "off"} />
+          <span className="mt-1 block text-xs text-neutral-500">{isMe ? tr("This becomes your password straight away.") : tr("They will be asked to choose their own password the first time they sign in.")}</span>
         </label>
         {user && (
           <button type="button" onClick={() => void reset()} className="rounded border border-neutral-300 px-3 py-1.5 text-sm" data-testid="reset-password">
-            {user.locked ? tr("Set temporary password & unlock") : tr("Set temporary password")}
+            {isMe ? tr("Change my password") : user.locked ? tr("Set temporary password & unlock") : tr("Set temporary password")}
           </button>
         )}
         {user && user.otherAccess.length > 0 && (
@@ -366,6 +371,7 @@ function RoleForm({ role, onSaved, reload }: { role?: RoleDTO; onSaved: (roles: 
 function AddExisting({ roles, onDone }: { roles: RoleDTO[]; onDone: () => Promise<void> }) {
   const [username, setUsername] = useState("");
   const [roleId, setRoleId] = useState(roles.find((r) => r.code === "eo")?.id ?? roles[0]?.id ?? 0);
+  const temple = useSession().me?.org.orgType === "temple";
   const [err, setErr] = useState<string | null>(null);
   const { tr } = useI18n();
   async function submit(e: React.FormEvent) {
@@ -380,7 +386,7 @@ function AddExisting({ roles, onDone }: { roles: RoleDTO[]; onDone: () => Promis
   }
   return (
     <form onSubmit={submit} className="flex flex-wrap items-end gap-3 border-b border-neutral-200 bg-neutral-50 px-4 py-3 text-sm" data-testid="add-existing-form">
-      <p className="w-full text-neutral-600">{tr("Give a person who already signs in at another temple (e.g. the EO) access to this one. They keep the same username and password.")}</p>
+      <p className="w-full text-neutral-600">{temple ? tr("Give a person who already signs in at another temple (e.g. the EO) access to this one. They keep the same username and password.") : tr("Give a person who already signs in elsewhere access to this business. They keep the same username and password.")}</p>
       <label><span className="mb-1 block text-neutral-600">{tr("Their username")}</span>
         <input required value={username} onChange={(e) => setUsername(e.target.value)} className="rounded border border-neutral-300 px-2 py-1.5 font-mono" />
       </label>

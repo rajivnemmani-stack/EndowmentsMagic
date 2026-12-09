@@ -132,5 +132,9 @@ export const platform: Dictionary = {
   "(optional; to sign in with it and reset a forgotten password)": "(ఐచ్ఛికం; దానితో సైన్ ఇన్ చేయడానికి, మర్చిపోయిన పాస్‌వర్డ్ రీసెట్ చేయడానికి)",
   "Another user already has this email address": "ఈ ఈమెయిల్ ఇప్పటికే వేరే వినియోగదారుకు ఉంది",
   "Enter a valid email address": "సరైన ఈమెయిల్ చిరునామా ఇవ్వండి",
+  "Couldn't reach the server. Check the connection and try again.": "సర్వర్‌కు చేరలేకపోయాం. కనెక్షన్ చూసి మళ్లీ ప్రయత్నించండి.",
+  "No email was sent": "ఈమెయిల్ పంపలేదు",
+  "This app can't send emails yet, so no link went to {email}.": "ఈ యాప్ ఇంకా ఈమెయిల్స్ పంపలేదు, కాబట్టి {email} కు లింక్ వెళ్లలేదు.",
+  "Ask your administrator to set a new password for you (Setup → Users). They can tell it to you on the phone, and you choose your own when you sign in.": "మీకు కొత్త పాస్‌వర్డ్ పెట్టమని మీ నిర్వాహకుడిని అడగండి (సెటప్ → వినియోగదారులు). వారు ఫోన్‌లో చెప్పగలరు, సైన్ ఇన్ అయ్యాక మీరు మీ సొంత పాస్‌వర్డ్ ఎంచుకుంటారు.",
   "This person also works elsewhere, so only they (or an administrator there) can change their mobile number or email": "ఈ వ్యక్తి వేరే చోట కూడా పని చేస్తున్నారు, కాబట్టి వారు (లేదా అక్కడి నిర్వాహకుడు) మాత్రమే వారి మొబైల్ నంబర్ లేదా ఈమెయిల్ మార్చగలరు",
 };

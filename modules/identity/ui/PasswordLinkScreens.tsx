@@ -32,7 +32,8 @@ async function post<T>(url: string, body: unknown): Promise<T> {
 export function ForgotScreen() {
   const { tr } = useI18n();
   const [email, setEmail] = useState("");
-  const [sent, setSent] = useState(false);
+  // after sending: "sent" = a link may be on its way; "no_email" = this app can't send email at all
+  const [sent, setSent] = useState<null | "sent" | "no_email">(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   async function submit(e: React.FormEvent) {
@@ -40,14 +41,22 @@ export function ForgotScreen() {
     setBusy(true);
     setErr(null);
     try {
-      await post("/api/auth/forgot", { email });
-      setSent(true);
+      const r = await post<{ email?: boolean }>("/api/auth/forgot", { email });
+      setSent(r.email === false ? "no_email" : "sent");
     } catch (x) {
       setErr(tr(x instanceof Error ? x.message : String(x)));
     } finally {
       setBusy(false);
     }
   }
+  if (sent === "no_email")
+    return (
+      <Card title={tr("No email was sent")} testId="forgot-sent">
+        <p className="text-sm text-neutral-700">{tr("This app can't send emails yet, so no link went to {email}.", { email })}</p>
+        <p className="text-sm text-neutral-700">{tr("Ask your administrator to set a new password for you (Setup → Users). They can tell it to you on the phone, and you choose your own when you sign in.")}</p>
+        <Link href="/login" className="block text-center text-sm font-semibold text-brand hover:underline">{tr("Back to sign in")}</Link>
+      </Card>
+    );
   if (sent)
     return (
       <Card title={tr("Check your email")} testId="forgot-sent">

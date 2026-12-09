@@ -16,7 +16,7 @@ export { msg } from "./i18n/core";
 export type { Vars } from "./i18n/core";
 export { I18nProvider, itemNames, T, useI18n } from "./ui/i18n";
 export type { MsgKey } from "./ui/i18n";
-export { ApiRejected, APPROVAL_EVENT, ENTITY_KEY, errorText, QueuedOffline, scoped, send, sentForApproval } from "./ui/net";
+export { ApiRejected, APPROVAL_EVENT, ENTITY_KEY, errorText, QueuedOffline, scoped, send, sendNow, sentForApproval } from "./ui/net";
 export { downloadFile, emailText, shareFile, textTable, toCsv, whatsappText } from "./ui/share";
 export { useDraft } from "./ui/use-draft";
 export { useJson } from "./ui/use-json";

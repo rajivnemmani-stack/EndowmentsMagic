@@ -143,6 +143,24 @@ export async function send<T>(url: string, method: string, body: unknown, label:
   throw new QueuedOffline(entry);
 }
 
+/**
+ * Send once, right now, and never keep it in the browser: for anything carrying a secret (a
+ * password), which must not sit in storage or be replayed later. Throws ApiRejected for a refusal,
+ * or a plain Error if it couldn't get through (the person just tries again).
+ */
+export async function sendNow<T>(url: string, method: string, body: unknown): Promise<T> {
+  const entry: OutboxEntry = { key: newKey(), url, method, body, label: "", at: Date.now(), entity: activeEntity() || undefined };
+  try {
+    const r = await attempt<T>(entry);
+    const pending = pendingOf(r);
+    if (pending) throw pending;
+    return r;
+  } catch (e) {
+    if (e instanceof ApiRejected || e instanceof SentForApproval) throw e;
+    throw new Error("Couldn't reach the server. Check the connection and try again.");
+  }
+}
+
 let flushing: Promise<number> | null = null;
 /** Replay everything waiting. Returns how many went through. */
 export function flushOutbox(): Promise<number> {

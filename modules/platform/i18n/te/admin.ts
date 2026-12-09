@@ -206,4 +206,15 @@ export const admin: Dictionary = {
   "Built-in roles can't be deleted": "అంతర్నిర్మిత పాత్రలను తొలగించలేరు",
   "Move this role's users to another role first": "ముందు ఈ పాత్ర వినియోగదారులను మరో పాత్రకు మార్చండి",
   "An entity with this name already exists": "ఈ పేరుతో సంస్థ ఇప్పటికే ఉంది",
+  // a business (not a temple), and changing your own password
+  "Showing people and roles of {name}.": "{name} వ్యక్తులు, పాత్రలు చూపిస్తున్నాం.",
+  "Someone who already has a login elsewhere": "ఇప్పటికే వేరే చోట లాగిన్ ఉన్న వ్యక్తి",
+  "Can work in this business": "ఈ వ్యాపారంలో పని చేయవచ్చు",
+  "Untick to remove their access here": "ఇక్కడ వారి ప్రవేశం తీసేయడానికి టిక్ తీసేయండి",
+  "Give a person who already signs in elsewhere access to this business. They keep the same username and password.": "ఇప్పటికే వేరే చోట సైన్ ఇన్ అయ్యే వ్యక్తికి ఈ వ్యాపారంలో ప్రవేశం ఇవ్వండి. వారి యూజర్‌నేమ్, పాస్‌వర్డ్ అవే ఉంటాయి.",
+  "New password": "కొత్త పాస్‌వర్డ్",
+  "This becomes your password straight away.": "ఇది వెంటనే మీ పాస్‌వర్డ్ అవుతుంది.",
+  "Change my password": "నా పాస్‌వర్డ్ మార్చు",
+  "Type the new password (at least 8 characters) first": "ముందు కొత్త పాస్‌వర్డ్ రాయండి (కనీసం 8 అక్షరాలు)",
+  "Password changed. Use it the next time you sign in.": "పాస్‌వర్డ్ మారింది. తదుపరి సైన్ ఇన్‌లో దీన్ని వాడండి.",
 };

@@ -176,3 +176,40 @@ test("trade: on a phone nothing runs off the side of the screen", async ({ brows
   await expect(page.getByRole("menuitem", { name: "Customers" })).toBeVisible();
   await ctx.close();
 });
+
+test("trade: a trader's own app: his menu only, temple screens send him home, his reports first", async ({ page }) => {
+  await actAs(page, "trader");
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/bills$/);
+  const menu = page.locator("header");
+  // drop-down groups read "Sales ▾"
+  const entry = (name: string) => menu.getByRole("link", { name: new RegExp(`^${name}( ▾)?$`) }).or(menu.getByRole("button", { name: new RegExp(`^${name}( ▾)?$`) }));
+  for (const name of ["Home", "Sales", "Stock", "Purchases", "Reports", "Messages", "Setup"]) await expect(entry(name).first()).toBeVisible();
+  for (const name of ["Accounts", "Payments", "Approvals", "Daily Sales"]) await expect(entry(name)).toHaveCount(0);
+
+  // a temple screen (an old link, a bookmark) is not part of his app: back home
+  for (const url of ["/dashboard", "/projections", "/bom", "/accounts", "/payments?tab=clients", "/masters/raw-materials"]) {
+    await page.goto(url);
+    await expect(page).toHaveURL(/\/bills$/);
+  }
+
+  // Setup: his products and prices only, in his words
+  await page.goto("/masters/finished-goods");
+  await expect(page.getByRole("link", { name: /^Products/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Raw Materials" })).toHaveCount(0);
+  await expect(page.getByText("What you sell.", { exact: false })).toBeVisible();
+
+  // Stock: bought through Purchases, no production
+  await page.goto("/inventory");
+  await expect(page.getByTestId("btn-bought")).toBeVisible();
+  await expect(page.getByTestId("btn-produce")).toHaveCount(0);
+  await expect(page.getByTestId("inv-tab-raw_material")).toHaveCount(0);
+
+  // Reports: profit, sales and who owes first; no production or donations
+  await page.goto("/reports");
+  await expect(page.getByRole("heading", { name: /^Profit/ })).toBeVisible();
+  await expect(page.getByText("Who owes me", { exact: true })).toBeVisible();
+  await expect(page.getByText("Production", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/Donations/)).toHaveCount(0);
+  expect((await page.request.get("/api/reports/production?kind=month&period=2026-12")).status()).toBe(403);
+});

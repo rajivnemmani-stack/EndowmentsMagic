@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { type ItemDTO, type Masters, useMasters } from "@/modules/catalog/client";
 import { errorText, formatNumber, itemNames, msg, QueuedOffline, Rich, send, todayIST, useI18n } from "@/modules/platform/client";
-import { RequirePermission, useSession } from "@/modules/identity/client";
+import { RequirePermission, useBusiness, useSession } from "@/modules/identity/client";
 import type { PurchasePlanDTO } from "../types";
 import { rupees } from "./docs";
 import { OrdersTab } from "./OrdersTab";
@@ -21,7 +21,6 @@ const TABS: { key: Tab; label: string; hint: string }[] = [
 /** A business that buys goods to sell (no production): no projection-based plan, plain wording. */
 const TRADE_TABS: { key: Tab; label: string; hint: string }[] = [
   { key: "receipts", label: msg("Stock bought"), hint: msg("Goods you bought, at the price you paid") },
-  { key: "orders", label: msg("Purchase orders"), hint: msg("Send orders to vendors on WhatsApp") },
   { key: "vendors", label: msg("Vendors"), hint: msg("Vendor list") },
 ];
 
@@ -49,8 +48,7 @@ function Purchases() {
   const { tr } = useI18n();
   const router = useRouter();
   const sp = useSearchParams();
-  const { me } = useSession();
-  const trade = !!me && !me.tenant.modules.includes("production");
+  const { trade } = useBusiness();
   const tabs = trade ? TRADE_TABS : TABS;
   const tab = (tabs.find((t) => t.key === sp.get("tab"))?.key ?? tabs[0].key) as Tab;
   const [toastText, setToast] = useState<string | null>(null);

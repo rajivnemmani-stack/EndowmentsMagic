@@ -1,7 +1,7 @@
 "use client";
 import { AuditLine, errorText, inputClass, itemNames, Labeled, msg, send, sentForApproval, useI18n } from "@/modules/platform/client";
 import { useState } from "react";
-import { useSession } from "@/modules/identity/client";
+import { useBusiness, useSession } from "@/modules/identity/client";
 import type { SupplierDTO } from "../types";
 
 /** Vendor master: who we buy from. Never deleted (receipts and orders refer to them) — deactivate instead. */
@@ -15,6 +15,7 @@ export function VendorsTab({ ctx }: { ctx: VendorsData }) {
   const { data, reload } = ctx;
   const { tr, lang } = useI18n();
   const { can } = useSession();
+  const { w } = useBusiness();
   const readOnly = !can("purchases.edit");
   const [editing, setEditing] = useState<number | "new" | null>(null);
   const [q, setQ] = useState("");
@@ -52,7 +53,7 @@ export function VendorsTab({ ctx }: { ctx: VendorsData }) {
               {shown.length === 0 && <tr><td colSpan={5} className="py-10 text-center text-neutral-500">{tr("No vendors yet.")}</td></tr>}
             </tbody>
           </table>
-          <p className="px-4 py-3 text-xs text-neutral-500">{tr("Which vendor usually supplies a material (and at what price) is set on the material itself, in Masters → Raw / Packing Materials.")}</p>
+          <p className="px-4 py-3 text-xs text-neutral-500">{w("vendorsNote")}</p>
         </div>
       </section>
       {editing !== null && (

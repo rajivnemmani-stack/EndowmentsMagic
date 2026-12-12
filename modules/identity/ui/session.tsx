@@ -1,8 +1,9 @@
 "use client";
-import { ENTITY_KEY, fillNodes, useI18n } from "@/modules/platform/client";
+import { ENTITY_KEY, fillNodes, useI18n, type Vars } from "@/modules/platform/client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { businessKind, type BusinessKind, type WordKey, wordsFor } from "../business";
 import type { Permission } from "../permissions";
 import type { MeDTO } from "../types";
 
@@ -107,6 +108,19 @@ export function useSession(): Session {
   const v = useContext(Ctx);
   if (!v) throw new Error("useSession outside SessionProvider");
   return v;
+}
+
+/**
+ * The kind of business being worked in, and its words (see ../business.ts). `w("productsTab")`
+ * gives the translated word; until the session loads it is a temple, as before.
+ */
+export function useBusiness(): { kind: BusinessKind; trade: boolean; w: (key: WordKey, vars?: Vars) => string } {
+  const { me } = useSession();
+  const { tr } = useI18n();
+  const kind = businessKind(me?.tenant.modules ?? []);
+  const words = useMemo(() => wordsFor(kind), [kind]);
+  const w = useCallback((key: WordKey, vars?: Vars) => tr(words[key], vars), [tr, words]);
+  return { kind, trade: kind === "trade", w };
 }
 
 /** Wrap a screen: waits for the session, then shows a friendly message if the role lacks `permission`. */

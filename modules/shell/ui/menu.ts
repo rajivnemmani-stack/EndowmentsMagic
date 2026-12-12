@@ -1,10 +1,11 @@
-import type { Permission } from "@/modules/identity/client";
+import { businessKind, type BusinessKind, type Permission } from "@/modules/identity/client";
 import type { MsgKey } from "@/modules/platform/client";
 
 /**
- * The main menu, grouped the way the work is done (not the way the code is split):
- * daily work first (Sales, Stock, Purchases), then money (Accounts, Reports), set-up last.
- * Each entry is shown only to roles that may open it; a group with one visible entry is a plain link.
+ * The main menus, one per kind of business (see identity/business.ts), grouped the way the work is
+ * done: daily work first, set-up last. Each entry is shown only to roles that may open it; a group
+ * with one visible entry is a plain link. A trader's menu is also the list of screens a trader may
+ * open at all (pathAllowed), so temple screens can't be reached by an old link either.
  */
 interface MenuLink {
   href: string;
@@ -15,8 +16,6 @@ interface MenuLink {
   module?: string;
   /** shown only to platform operators */
   platform?: true;
-  /** trade businesses (customer bills, no production planning) only, or every other business only */
-  trade?: boolean;
 }
 export interface MenuGroup {
   label: MsgKey;
@@ -25,16 +24,49 @@ export interface MenuGroup {
   links: MenuLink[];
 }
 
-const MENU: MenuGroup[] = [
+/** A business that buys finished goods and sells them on credit: only what such a business does. */
+const TRADE_MENU: MenuGroup[] = [
+  // the day starts on the bills home: sales, profit, who owes, who is late
+  { label: "navHome", paths: [], links: [{ href: "/bills", label: "navHome", perm: "billing.view" }] },
   {
-    label: "navHome",
-    paths: ["/dashboard"],
+    label: "navGroupSales",
+    paths: ["/bills"],
     links: [
-      // a trader's day starts on the bills home (sales, profit, who owes); a temple's on the EO dashboard
-      { href: "/bills", label: "navHome", perm: "billing.view", trade: true },
-      { href: "/dashboard", label: "navHome", perm: "dashboard.view", trade: false },
+      { href: "/bills?tab=bills", label: "navBills", perm: "billing.view" },
+      { href: "/bills?tab=customers", label: "navCustomers", perm: "billing.view" },
+      { href: "/bills?tab=resellers", label: "navResellers", perm: "billing.view" },
     ],
   },
+  { label: "navGroupStock", paths: ["/inventory"], links: [{ href: "/inventory", label: "navGroupStock", perm: "inventory.view" }] },
+  {
+    label: "navGroupPurchases",
+    paths: ["/purchases"],
+    links: [
+      { href: "/purchases?tab=receipts", label: "navStockBought", perm: "purchases.view" },
+      { href: "/purchases?tab=vendors", label: "navVendors", perm: "purchases.view" },
+    ],
+  },
+  { label: "navReports", paths: ["/reports"], links: [{ href: "/reports", label: "navReports", perm: "reports.view" }] },
+  { label: "navMessages", paths: ["/messages"], links: [{ href: "/messages", label: "navMessages", perm: "messages.view" }] },
+  {
+    label: "navGroupSetup",
+    paths: ["/masters", "/users", "/settings"],
+    links: [
+      { href: "/masters/finished-goods", label: "navProducts", perm: "masters.view" },
+      { href: "/masters/prices", label: "navPrices", perm: "masters.view" },
+      { href: "/users?tab=users", label: "navPeople", perm: "users.manage" },
+      { href: "/settings", label: "navSettings", perm: "settings.edit" },
+      { href: "/platform", label: "navPlatform", perm: null, platform: true },
+    ],
+  },
+];
+
+/** Screens outside the menu that every business has. */
+const EVERYONE = ["/account", "/platform"];
+
+/** A temple: plans and makes its products, sells at the counter, keeps full books, the EO approves. */
+const TEMPLE_MENU: MenuGroup[] = [
+  { label: "navHome", paths: ["/dashboard"], links: [{ href: "/dashboard", label: "navHome", perm: "dashboard.view" }] },
   {
     label: "navGroupSales",
     paths: ["/sales", "/projections", "/bills"],
@@ -115,15 +147,22 @@ export interface Viewer {
   isPlatformAdmin: boolean;
 }
 
-/** A trading business: customer bills, and no production planning. */
-export const isTrade = (modules: string[]) => modules.includes("billing") && !modules.includes("projections");
+const MENUS: Record<BusinessKind, MenuGroup[]> = { trade: TRADE_MENU, temple: TEMPLE_MENU };
 
 /** The groups and links this person may see. */
 export function visibleMenu(v: Viewer): MenuGroup[] {
-  const trade = isTrade(v.modules);
-  const shown = (l: MenuLink) =>
-    l.platform ? v.isPlatformAdmin : (l.perm === null || v.can(l.perm)) && (!l.module || v.modules.includes(l.module)) && (l.trade === undefined || l.trade === trade);
-  return MENU.map((g) => ({ ...g, links: g.links.filter(shown) })).filter((g) => g.links.length);
+  const shown = (l: MenuLink) => (l.platform ? v.isPlatformAdmin : (l.perm === null || v.can(l.perm)) && (!l.module || v.modules.includes(l.module)));
+  return MENUS[businessKind(v.modules)].map((g) => ({ ...g, links: g.links.filter(shown) })).filter((g) => g.links.length);
+}
+
+/**
+ * May this kind of business open this page at all? A trader only gets the screens in his menu
+ * (whatever the role may otherwise do); a temple keeps every screen, as before.
+ */
+export function pathAllowed(kind: BusinessKind, path: string): boolean {
+  if (kind === "temple" || path === "/") return true;
+  const pages = [...TRADE_MENU.flatMap((g) => g.links.map((l) => l.href.split("?")[0])), ...EVERYONE];
+  return pages.some((p) => path === p || path.startsWith(`${p}/`));
 }
 
 /**
@@ -132,6 +171,12 @@ export function visibleMenu(v: Viewer): MenuGroup[] {
  */
 export function activeGroup(groups: MenuGroup[], path: string, here: string): MenuGroup | undefined {
   return groups.find((g) => g.links.some((l) => l.href === here)) ?? groups.find((g) => g.paths.some((p) => path.startsWith(p)));
+}
+
+/** The menu entry for the page being shown: this exact address, the same tab with more after it, or the page. */
+export function currentLink(groups: MenuGroup[], path: string, here: string): MenuLink | undefined {
+  const links = groups.flatMap((g) => g.links);
+  return links.find((l) => l.href === here) ?? links.find((l) => l.href.includes("?") && here.startsWith(`${l.href}&`)) ?? links.find((l) => l.href === path);
 }
 
 /** The first screen this person may open (home page): for a trader the bills home, which comes first. */

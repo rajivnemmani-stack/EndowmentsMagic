@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { type ItemDTO, type ItemType, type Masters, useMasters } from "@/modules/catalog/client";
 import { errorText, formatDay, formatDayShort, formatNumber, itemNames, msg as lit, QueuedOffline, send, todayIST, useDraft, useI18n, useJson } from "@/modules/platform/client";
 import { daysLeft } from "../inventory-math";
-import { RequirePermission, useSession } from "@/modules/identity/client";
+import Link from "next/link";
+import { RequirePermission, useBusiness, useSession } from "@/modules/identity/client";
 import type { LotDTO, MoveDTO, ProductionPlanDTO, StockRowDTO } from "../types";
 
 type Tab = ItemType | "expired" | "history";
@@ -44,6 +45,9 @@ function Inventory() {
   const { tr } = useI18n();
   const { data } = useMasters();
   const { can } = useSession();
+  // a trader holds only the products he sells: no materials, and stock comes in by buying it
+  const { trade, w } = useBusiness();
+  const tabs = trade ? TABS.filter((t) => t.key !== "raw_material" && t.key !== "packing_material") : TABS;
   const [tab, setTab] = useState<Tab>("finished_good");
   const [stock, setStock] = useState<Record<string, StockRowDTO[]>>({});
   const [expired, setExpired] = useState<LotDTO[]>([]);
@@ -84,16 +88,21 @@ function Inventory() {
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-neutral-50">
       <div className="flex flex-wrap items-end gap-1 border-b border-neutral-200 bg-white px-4 pt-2" role="tablist">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} data-testid={`inv-tab-${t.key}`}
             className={`-mb-px rounded-t border px-4 py-2 text-sm ${tab === t.key ? "border-neutral-200 border-b-white bg-white font-semibold" : "border-transparent text-neutral-600"}`}>
-            {tr(t.label)}
+            {t.key === "finished_good" ? w("stockProductsTab") : tr(t.label)}
             {t.key === "expired" && expired.length > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 text-xs text-white">{expired.length}</span>}
           </button>
         ))}
         {isItemTab && can("inventory.move") && (
           <div className="mb-1.5 ml-auto flex gap-2">
-            {tab === "finished_good" ? (
+            {tab === "finished_good" && trade ? (
+              // bought stock goes through Purchases, so its cost is kept for profit
+              <Link href="/purchases?tab=receipts" className="rounded bg-brand px-4 py-2 text-sm font-semibold text-white" data-testid="btn-bought">
+                ＋ {tr("Stock bought")}
+              </Link>
+            ) : tab === "finished_good" ? (
               <button type="button" onClick={() => setDialog({ kind: "produce", itemType: tab })} className="rounded bg-brand px-4 py-2 text-sm font-semibold text-white" data-testid="btn-produce">
                 🍳 {tr("Record production")}
               </button>
@@ -103,7 +112,7 @@ function Inventory() {
               </button>
             )}
             <button type="button" onClick={() => setDialog({ kind: "issue", itemType: tab })} className="rounded border border-neutral-300 bg-white px-4 py-2 text-sm font-semibold" data-testid="btn-issue">
-              − {tab === "finished_good" ? tr("Sold / given out") : tr("Issue / use")}
+              − {trade ? tr("Damaged / given free") : tab === "finished_good" ? tr("Sold / given out") : tr("Issue / use")}
             </button>
             {tab === "finished_good" && (
               <button type="button" onClick={() => setDialog({ kind: "receive", itemType: tab })} className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-600" title={tr("Stock that already existed when you started using the app")}>

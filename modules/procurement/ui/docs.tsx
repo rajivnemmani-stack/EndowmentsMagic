@@ -1,4 +1,5 @@
 "use client";
+import { useBusiness } from "@/modules/identity/client";
 import { formatDay, formatNumber, formatRupees, itemNames, msg, type OrgDTO, Rich, useI18n, type Vars } from "@/modules/platform/client";
 import type { GrnDTO, PoDTO } from "../types";
 import type { ItemDTO } from "@/modules/catalog/client";
@@ -62,11 +63,12 @@ export function PoDoc({ po, org, supplier, items }: { po: PoDTO; org: OrgDTO; su
 
 export function ReceiptDoc({ grn, org, supplier, items }: { grn: GrnDTO; org: OrgDTO; supplier?: SupplierDTO; items: Map<number, ItemDTO> }) {
   const { tr, locale } = useI18n();
+  const { w } = useBusiness();
   const donation = grn.source === "donor";
   const total = grn.lines.reduce((s, l) => s + l.qty * (l.rate ?? 0), 0);
   return (
     <article className="mx-auto max-w-3xl bg-white p-8 text-sm" data-testid="receipt-doc">
-      <Letterhead org={org} title={donation ? tr("Donation receipt") : org.orgType === "temple" ? tr("Material receipt") : tr("Purchase receipt")} no={grn.grnNo} date={grn.receivedOn} />
+      <Letterhead org={org} title={donation ? tr("Donation receipt") : w("receiptTitle")} no={grn.grnNo} date={grn.receivedOn} />
       <section className="mb-4 grid grid-cols-2 gap-4">
         <div>
           <div className="text-xs uppercase text-neutral-500">{donation ? tr("Received with thanks from") : tr("Received from (vendor)")}</div>
@@ -98,7 +100,7 @@ export function ReceiptDoc({ grn, org, supplier, items }: { grn: GrnDTO; org: Or
       />
       {grn.notes && <p className="mt-3"><b>{tr("Notes:")}</b> {grn.notes}</p>}
       {donation && <p className="mt-4 italic">{total ? tr("We gratefully acknowledge the above material received as a donation (estimated value {value}). May the blessings be with you and your family.", { value: rupees(total) }) : tr("We gratefully acknowledge the above material received as a donation. May the blessings be with you and your family.")}</p>}
-      <Signatures left={org.orgType === "temple" ? tr("Received by (store)") : tr("Received by")} right={tr("Authorised signatory")} />
+      <Signatures left={w("receivedBy")} right={tr("Authorised signatory")} />
     </article>
   );
 }

@@ -2,10 +2,10 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useLayoutEffect, useRef, useState } from "react";
-import { useSession } from "@/modules/identity/client";
+import { useBusiness, useSession } from "@/modules/identity/client";
 import { fillNodes, useI18n, type OrgDTO } from "@/modules/platform/client";
 import { ApprovalBell } from "./ApprovalBell";
-import { activeGroup, visibleMenu, type MenuGroup } from "./menu";
+import { activeGroup, currentLink, visibleMenu, type MenuGroup } from "./menu";
 import { useDismiss } from "./useDismiss";
 
 /**
@@ -29,7 +29,9 @@ export function AppHeader({ title, org: override, preview = false }: { title?: s
       {org?.logoUrl && <img src={org.logoUrl} alt="" className="hidden h-9 w-9 shrink-0 rounded-full bg-white p-0.5 sm:block" />}
       <div className="min-w-0 max-w-[16rem] shrink leading-tight">
         {preview ? <div className="truncate font-semibold">{name}</div> : <EntitySwitcher name={name} />}
-        <div className="truncate text-xs text-white/80">{title ?? t("appTitle")}</div>
+        <div className="truncate text-xs text-white/80">
+          {preview ? (title ?? t("appTitle")) : <Suspense fallback={title ?? t("appTitle")}><ScreenTitle title={title} /></Suspense>}
+        </div>
       </div>
       {preview ? (
         <div className="flex-1" />
@@ -51,6 +53,21 @@ export function AppHeader({ title, org: override, preview = false }: { title?: s
       </div>
     </header>
   );
+}
+
+/**
+ * The line under the business name: where you are. For a trader it is the menu entry being shown
+ * (Home, Customers, Users…), so it always matches the highlighted menu; a temple keeps the page's
+ * own title (which its settings can rename).
+ */
+function ScreenTitle({ title }: { title?: string }) {
+  const { t } = useI18n();
+  const { viewer } = useSession();
+  const { trade } = useBusiness();
+  const path = usePathname() ?? "";
+  const sp = useSearchParams();
+  const link = trade ? currentLink(visibleMenu(viewer), path, `${path}${sp.size ? `?${sp}` : ""}`) : undefined;
+  return <>{link ? t(link.label) : (title ?? t("appTitle"))}</>;
 }
 
 /**

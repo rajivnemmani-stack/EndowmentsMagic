@@ -11,3 +11,5 @@ export const SECTIONS = {
   storage: { label: msg("Storage Locations"), itemType: null, noun: "", newLabel: "", editLabel: "", emptyLabel: "", hint: "" },
 } as const;
 export type Section = keyof typeof SECTIONS;
+/** The sections a trading business sees (the rest are a temple's: materials, units, storage). */
+export const TRADE_SECTIONS: Section[] = ["finished-goods", "prices"];

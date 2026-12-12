@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { AppHeader } from "@/modules/shell/client";
-import { useSession } from "@/modules/identity/client";
+import { useBusiness, useSession } from "@/modules/identity/client";
 import { type MsgKey, type OrgDTO, type OrgType, useI18n } from "@/modules/platform/client";
 import { api, useMasters } from "@/modules/catalog/client";
 
@@ -19,6 +19,8 @@ export function SettingsScreen() {
 function OrgForm({ org }: { org: OrgDTO }) {
   const { t, tr, langName, configure } = useI18n();
   const { refresh } = useSession();
+  // the title of the monthly projections screen is a temple's; a trader has no such screen
+  const { trade } = useBusiness();
   const [f, setF] = useState({
     name: org.name,
     nameLocal: org.nameLocal ?? "",
@@ -93,7 +95,7 @@ function OrgForm({ org }: { org: OrgDTO }) {
         </div>
       </section>
 
-      <section className="space-y-4 rounded-lg border border-neutral-200 bg-white p-5">
+      {!trade && <section className="space-y-4 rounded-lg border border-neutral-200 bg-white p-5">
         <h2 className="font-semibold">{t("wording")}</h2>
         <div className="grid grid-cols-2 gap-4">
           <Label k={t("moduleTitle")} hint={tr("e.g. Prasadam Projections")}>
@@ -105,7 +107,7 @@ function OrgForm({ org }: { org: OrgDTO }) {
             </Label>
           )}
         </div>
-      </section>
+      </section>}
 
       <section className="space-y-4 rounded-lg border border-neutral-200 bg-white p-5">
         <h2 className="font-semibold">{t("branding")}</h2>
@@ -131,7 +133,7 @@ function OrgForm({ org }: { org: OrgDTO }) {
             <AppHeader
               preview
               org={{ ...org, name: f.name, nameLocal: f.nameLocal || null, logoUrl: f.logoUrl || null, bannerUrl: f.bannerUrl || null, brandColor: f.brandColor || null, localLanguage: f.localLanguage || null }}
-              title={f.titleEn || t("appTitle")}
+              title={trade ? t("navHome") : f.titleEn || t("appTitle")}
             />
           </div>
         </div>

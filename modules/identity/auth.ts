@@ -181,9 +181,17 @@ async function sessionActor(): Promise<Actor | null> {
   return resolveActor(row.u, true);
 }
 
-/** POC mode: the `admin` user (or the first active administrator anywhere). */
+/**
+ * POC mode: the user named by POC_USER (`npm run dev` opens the demo trader), else `admin`, else
+ * the first active administrator anywhere.
+ */
 async function pocActor(): Promise<Actor | null> {
   const db = await getDb();
+  const wanted = process.env.POC_USER?.trim().toLowerCase();
+  if (wanted) {
+    const [u] = await db.select().from(users).where(and(eq(users.username, wanted), eq(users.active, true))).limit(1);
+    if (u) return resolveActor(u, false);
+  }
   const rows = await db
     .select({ u: users })
     .from(users)

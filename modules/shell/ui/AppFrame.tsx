@@ -1,15 +1,25 @@
 "use client";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
-import { useSession } from "@/modules/identity/client";
+import { useBusiness, useSession } from "@/modules/identity/client";
 import { useI18n, type MsgKey } from "@/modules/platform/client";
 import { AppHeader } from "./AppHeader";
 import { ApprovalToast } from "./ApprovalToast";
+import { homeFor, pathAllowed } from "./menu";
 
 /** Every signed-in screen: header + menu on top, the screen below (filling the rest of the window). */
 export function AppFrame({ title, children }: { title?: MsgKey; children: ReactNode }) {
-  const { me } = useSession();
+  const { me, viewer } = useSession();
+  const { kind } = useBusiness();
   const { t, lang, configure } = useI18n();
+  const path = usePathname() ?? "/";
+  const router = useRouter();
+  // a screen that isn't part of this kind of business's app (an old link, a bookmark): go home
+  const outside = !!me && !pathAllowed(kind, path);
+  useEffect(() => {
+    if (outside) router.replace(homeFor(viewer));
+  }, [outside, viewer, router]);
   // language toggle and wording follow the active entity on every screen
   useEffect(() => {
     if (me) configure({ org: me.org });
@@ -28,7 +38,7 @@ export function AppFrame({ title, children }: { title?: MsgKey; children: ReactN
     <div className="flex h-dvh flex-col bg-neutral-50 print:block print:h-auto print:bg-white">
       <AppHeader title={title ? t(title) : undefined} />
       <SuspendedNotice />
-      <div className="flex min-h-0 flex-1 flex-col print:block">{children}</div>
+      <div className="flex min-h-0 flex-1 flex-col print:block">{outside ? null : children}</div>
       <ApprovalToast />
     </div>
   );

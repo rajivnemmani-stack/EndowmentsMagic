@@ -37,23 +37,23 @@ test("platform: the operator creates a trading business, switches a module off f
   await expect(detail.getByTestId("mod-billing")).toBeChecked();
   await expect(detail.getByTestId("mod-projections")).not.toBeChecked();
 
-  // the owner signs in (temporary password → their own), and sees Payments
+  // the owner signs in (temporary password → their own), and sees Purchases
   const owner = await ownerPage(browser, baseURL!, username);
   // a temporary password must be replaced before anything else
-  expect((await owner.request.get("/api/payments?direction=receive")).status()).toBe(403);
+  expect((await owner.request.get("/api/purchases/receipts")).status()).toBe(403);
   expect((await owner.request.post("/api/auth/password", { data: { current: "start1234", next: "owner12345" } })).ok()).toBeTruthy();
   await owner.goto("/account");
-  await expect(owner.getByTestId("nav-navGroupPayments")).toBeVisible();
-  expect((await owner.request.get("/api/payments?direction=receive")).status()).toBe(200);
+  await expect(owner.getByTestId("nav-navGroupPurchases")).toBeVisible();
+  expect((await owner.request.get("/api/purchases/receipts")).status()).toBe(200);
 
-  // Payments off: gone from the owner's menu, and its API refuses
-  await detail.getByTestId("mod-row-payments").click();
-  await expect(page.getByTestId("biz-note")).toContainText("Payments is off");
-  await expect(detail.getByTestId("mod-payments")).not.toBeChecked();
+  // Purchases off: gone from the owner's menu, and its API refuses
+  await detail.getByTestId("mod-row-purchases").click();
+  await expect(page.getByTestId("biz-note")).toContainText("Purchases is off");
+  await expect(detail.getByTestId("mod-purchases")).not.toBeChecked();
   await owner.reload();
   await expect(owner.getByTestId("org-name")).toHaveText(name);
-  await expect(owner.getByTestId("nav-navGroupPayments")).toHaveCount(0);
-  expect((await owner.request.get("/api/payments?direction=receive")).status()).toBe(403);
+  await expect(owner.getByTestId("nav-navGroupPurchases")).toHaveCount(0);
+  expect((await owner.request.get("/api/purchases/receipts")).status()).toBe(403);
   // "Users and settings" can never be switched off
   await expect(detail.getByTestId("mod-admin")).toBeDisabled();
 

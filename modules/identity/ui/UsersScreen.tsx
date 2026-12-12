@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { ApiRejected, AuditLine, type EntityDTO, errorText, fillNodes, inputClass, msg, QueuedOffline, send, sendNow, useI18n, useJson } from "@/modules/platform/client";
 import { PERMISSIONS } from "../permissions";
 import { AccessMatrix } from "./AccessMatrix";
-import { RequirePermission, useSession } from "./session";
+import { RequirePermission, useBusiness, useSession } from "./session";
 import type { RoleDTO, UserDTO } from "../types";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -31,19 +31,20 @@ function Users() {
   // the tab is in the address (?tab=roles), so the menu can link straight to it
   const sp = useSearchParams();
   const router = useRouter();
-  const tab: Tab = TAB_KEYS.find((k) => k === sp.get("tab")) ?? "users";
   const setTab = (k: Tab) => router.replace(`/users?tab=${k}`);
   const { me, can } = useSession();
   const { tr } = useI18n();
-  // temples run several units (temple / annadanam / goshala); a business has its one shop, and the
-  // "new unit" form makes temple units, so the tab is only for temples (or someone already in several)
-  const showEntities = (me?.org.orgType === "temple" && can("entities.manage")) || (me?.entities.length ?? 0) > 1;
+  const { trade, w } = useBusiness();
+  // temples run several units (temple / annadanam / goshala) with their own roles (EO, clerk…) and
+  // per-module access; a trader has his one shop and just his people, so he gets the Users tab only
+  const shownTabs: readonly Tab[] = trade ? ["users"] : can("entities.manage") || (me?.entities.length ?? 0) > 1 ? TAB_KEYS : ["users", "roles", "access"];
+  const tab: Tab = shownTabs.find((k) => k === sp.get("tab")) ?? "users";
 
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-neutral-50">
       <div className="flex items-end gap-1 border-b border-neutral-200 bg-white px-4 pt-2" role="tablist">
-        {(showEntities ? (["users", "roles", "access", "entities"] as const) : (["users", "roles", "access"] as const)).map((k) => (
+        {shownTabs.map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`-mb-px rounded-t border px-4 py-2 text-sm ${tab === k ? "border-neutral-200 border-b-white bg-white font-semibold" : "border-transparent text-neutral-600"}`}>
             {k === "users" ? (users ? tr("Users ({n})", { n: users.length }) : tr("Users")) : k === "roles" ? tr("Roles / user groups ({n})", { n: roles.length }) : k === "access" ? tr("Access by module") : tr("Temples / entities ({n})", { n: me?.entities.length ?? 0 })}
@@ -53,7 +54,7 @@ function Users() {
       {error && <p role="alert" className="m-4 rounded bg-red-50 p-3 text-red-700">{tr(error)}</p>}
       {me && tab !== "entities" && (
         <p className="border-b border-neutral-200 bg-orange-50 px-4 py-1.5 text-xs text-orange-900">
-          {fillNodes(me.org.orgType === "temple" ? tr("Showing people and roles of {name}. Each temple / entity has its own users' access and roles.") : tr("Showing people and roles of {name}."), { name: <b>{tr(me.entity.name)}</b> })}
+          {fillNodes(w("usersLead"), { name: <b>{tr(me.entity.name)}</b> })}
         </p>
       )}
       {tab === "entities" && <EntitiesTab />}
@@ -73,6 +74,8 @@ function Users() {
 
 function UsersTab({ users, roles, onChange }: { users: UserDTO[]; roles: RoleDTO[]; onChange: () => Promise<void> }) {
   const { me } = useSession();
+  // someone who already works at another temple can be added there; a business has just its own people
+  const { trade, w } = useBusiness();
   const { tr, locale } = useI18n();
   const [editing, setEditing] = useState<number | "new" | null>(null);
   const [q, setQ] = useState("");
@@ -86,9 +89,11 @@ function UsersTab({ users, roles, onChange }: { users: UserDTO[]; roles: RoleDTO
       <section className="flex min-w-0 flex-1 flex-col bg-white">
         <div className="flex items-center gap-3 border-b border-neutral-200 px-4 py-2">
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search name, username, mobile or email…")} className="w-72 rounded border border-neutral-300 px-2 py-1.5 text-sm" />
-          <button type="button" onClick={() => setAdding((v) => !v)} data-testid="add-existing-user" className="ml-auto rounded border border-neutral-300 px-3 py-1.5 text-sm" title={me?.org.orgType === "temple" ? tr("Someone who already has a login at another temple") : tr("Someone who already has a login elsewhere")}>
+{!trade && (
+          <button type="button" onClick={() => setAdding((v) => !v)} data-testid="add-existing-user" className="ml-auto rounded border border-neutral-300 px-3 py-1.5 text-sm" title={w("existingUserHint")}>
             {tr("+ Add existing user")}
           </button>
+          )}
           <button type="button" onClick={() => setEditing("new")} data-testid="new-user" className="rounded bg-brand px-3 py-1.5 text-sm font-semibold text-white">{tr("+ New user")}</button>
         </div>
         {adding && <AddExisting roles={roles} onDone={async () => { setAdding(false); await onChange(); }} />}
@@ -161,7 +166,10 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
   const [busy, setBusy] = useState(false);
   const role = roles.find((r) => r.id === f.roleId);
   const { tr } = useI18n();
-  const temple = useSession().me?.org.orgType === "temple";
+  // the EO is a temple's approver; a business has no approvals, so the role is only listed if someone has it
+  const { trade } = useBusiness();
+  const pickable = trade ? roles.filter((r) => r.code !== "eo" || r.id === f.roleId) : roles;
+  const { w } = useBusiness();
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -218,7 +226,7 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
         <label className="block text-sm">
           <span className="mb-1 block text-neutral-600">{tr("Role *")}</span>
           <select disabled={isMe} value={f.roleId} onChange={(e) => setF({ ...f, roleId: Number(e.target.value) })} className={inputClass} name="role">
-            {roles.map((r) => (
+            {pickable.map((r) => (
               <option key={r.id} value={r.id}>{tr(r.name)}</option>
             ))}
           </select>
@@ -229,8 +237,8 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-0.5" disabled={isMe} checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} name="active" />
             <span>
-              {temple ? tr("Can work in this temple") : tr("Can work in this business")}
-              <span className="block text-xs text-neutral-500">{temple ? tr("Untick to remove their access here (their other temples are not affected)") : tr("Untick to remove their access here")}</span>
+              {w("canWorkHere")}
+              <span className="block text-xs text-neutral-500">{w("canWorkHereHint")}</span>
             </span>
           </label>
         )}
@@ -371,7 +379,7 @@ function RoleForm({ role, onSaved, reload }: { role?: RoleDTO; onSaved: (roles: 
 function AddExisting({ roles, onDone }: { roles: RoleDTO[]; onDone: () => Promise<void> }) {
   const [username, setUsername] = useState("");
   const [roleId, setRoleId] = useState(roles.find((r) => r.code === "eo")?.id ?? roles[0]?.id ?? 0);
-  const temple = useSession().me?.org.orgType === "temple";
+  const { w } = useBusiness();
   const [err, setErr] = useState<string | null>(null);
   const { tr } = useI18n();
   async function submit(e: React.FormEvent) {
@@ -386,7 +394,7 @@ function AddExisting({ roles, onDone }: { roles: RoleDTO[]; onDone: () => Promis
   }
   return (
     <form onSubmit={submit} className="flex flex-wrap items-end gap-3 border-b border-neutral-200 bg-neutral-50 px-4 py-3 text-sm" data-testid="add-existing-form">
-      <p className="w-full text-neutral-600">{temple ? tr("Give a person who already signs in at another temple (e.g. the EO) access to this one. They keep the same username and password.") : tr("Give a person who already signs in elsewhere access to this business. They keep the same username and password.")}</p>
+      <p className="w-full text-neutral-600">{w("addExistingLead")}</p>
       <label><span className="mb-1 block text-neutral-600">{tr("Their username")}</span>
         <input required value={username} onChange={(e) => setUsername(e.target.value)} className="rounded border border-neutral-300 px-2 py-1.5 font-mono" />
       </label>

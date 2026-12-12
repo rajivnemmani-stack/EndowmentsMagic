@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { AuditLine, errorText, itemNames, sentForApproval, useI18n, type Vars } from "@/modules/platform/client";
-import { RequirePermission, useSession } from "@/modules/identity/client";
+import { RequirePermission, useBusiness, useSession } from "@/modules/identity/client";
 import type { CategoryDTO, ItemDTO, ItemType, StorageDTO, UnitDTO } from "../types";
 import type { SupplierDTO } from "@/modules/parties/client";
 import { CategoriesTab } from "./CategoriesTab";
@@ -10,7 +10,7 @@ import { StorageTab } from "./StorageTab";
 import { UnitsTab } from "./UnitsTab";
 import { api, useMasters, type Masters } from "./useMasters";
 
-import { SECTIONS, type Section } from "./sections";
+import { SECTIONS, TRADE_SECTIONS, type Section } from "./sections";
 
 /** Sections owned by other modules (e.g. prices), plugged in by the app — open for extension. */
 export type MasterPanels = Partial<Record<Section, (data: Masters) => ReactNode>>;
@@ -27,18 +27,22 @@ function MastersBody({ section, panels }: { section: Section; panels?: MasterPan
   const { data, setData, error } = useMasters();
   const { can } = useSession();
   const { tr } = useI18n();
+  const { kind, w } = useBusiness();
   const readOnly = !can("masters.edit");
   const s = SECTIONS[section];
+  // a trader keeps just what he sells and its prices; materials, units and storage are a temple's
+  const sections = (Object.keys(SECTIONS) as Section[]).filter((k) => kind === "temple" || TRADE_SECTIONS.includes(k));
+  const label = (k: Section) => (k === "finished-goods" ? w("productsTab") : tr(SECTIONS[k].label));
   if (error) return <div role="alert" className="p-8 text-red-700">{tr("Could not load: {error}", { error: tr(error) })}</div>;
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-neutral-50">
       <nav className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-neutral-200 bg-white px-4 py-2 text-sm" aria-label={tr("Masters")}>
-        {(Object.keys(SECTIONS) as Section[]).map((k) => (
+        {sections.map((k) => (
           <span key={k} className="flex shrink-0 items-center">
             {k === "units" && <span className="mx-2 h-5 w-px bg-neutral-200" aria-hidden />}
             <Link href={`/masters/${k}`} aria-current={k === section ? "page" : undefined}
               className={`whitespace-nowrap rounded-full px-3 py-1 ${k === section ? "bg-brand font-semibold text-white" : "text-neutral-700 hover:bg-neutral-100"}`}>
-              {tr(SECTIONS[k].label)}
+              {label(k)}
               {data && SECTIONS[k].itemType && <span className="ml-1 opacity-70">{data.items.filter((it) => it.itemType === SECTIONS[k].itemType && it.active).length}</span>}
             </Link>
           </span>
@@ -66,10 +70,11 @@ type SetData = React.Dispatch<React.SetStateAction<Masters | null>>;
 function ItemMaster({ data, setData, itemType, section, readOnly }: { data: Masters; setData: SetData; itemType: ItemType; section: Section; readOnly: boolean }) {
   const [view, setView] = useState<"items" | "categories">("items");
   const { tr } = useI18n();
+  const { w } = useBusiness();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-4 border-b border-neutral-200 bg-white px-4 py-1.5 text-sm">
-        <p className="text-neutral-600">{tr(SECTIONS[section].hint)}</p>
+        <p className="text-neutral-600">{section === "finished-goods" ? w("productsHint") : tr(SECTIONS[section].hint)}</p>
         <div className="ml-auto flex rounded border border-neutral-300 text-xs" role="tablist">
           {(["items", "categories"] as const).map((v) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
@@ -100,6 +105,7 @@ function shelfLabel(days: number | null, tr: (text: string, vars?: Vars) => stri
 function ItemsTab({ data, setData, itemType, labels, readOnly }: { data: Masters; setData: SetData; itemType: ItemType; labels: ItemLabels; readOnly: boolean }) {
   const { t, tr, lang, unitLabel } = useI18n();
   const { can } = useSession();
+  const { trade, w } = useBusiness();
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<number | "all">("all");
   const [showInactive, setShowInactive] = useState(false);
@@ -189,20 +195,20 @@ function ItemsTab({ data, setData, itemType, labels, readOnly }: { data: Masters
           <table className="w-full border-separate border-spacing-0 text-sm" data-testid="items-table">
             <thead className="sticky top-0 z-10 bg-neutral-100 text-left text-xs uppercase tracking-wide text-neutral-600">
               <tr>
-                <th className={`${th} w-20`} title={t("orderHint")}>{t("order")}</th>
+                <th className={`${th} w-20`} title={trade ? undefined : t("orderHint")}>{t("order")}</th>
                 <th className={`${th} w-28`}>{t("code")}</th>
                 <th className={th}>{tr("Name")}</th>
                 <th className={th}>{t("category")}</th>
                 <th className={`${th} w-20`}>{t("unit")}</th>
                 <th className={`${th} w-28`}>{tr("Shelf life")}</th>
-                <th className={th}>{tr("Storage")}</th>
+                {!trade && <th className={th}>{tr("Storage")}</th>}
                 <th className={`${th} w-24`}>{t("status")}</th>
               </tr>
             </thead>
             <tbody>
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-3 py-10 text-center text-neutral-500">{mine.length === 0 ? tr(labels.emptyLabel) : t("noMatches")}</td>
+                  <td colSpan={trade ? 7 : 8} className="px-3 py-10 text-center text-neutral-500">{mine.length === 0 ? tr(labels.emptyLabel) : t("noMatches")}</td>
                 </tr>
               )}
               {visible.map((it, k) => {
@@ -231,7 +237,7 @@ function ItemsTab({ data, setData, itemType, labels, readOnly }: { data: Masters
                     <td className={`${td} text-neutral-600`}>{c ? (lang !== "en" && c.nameLocal ? c.nameLocal : tr(c.name)) : "—"}</td>
                     <td className={`${td} text-neutral-600`}>{unitLabel(it.unit)}</td>
                     <td className={`${td} tabular`} data-testid="shelf-life">{shelfLabel(it.shelfLifeDays, tr)}</td>
-                    <td className={`${td} text-neutral-600`}>{st ? tr(itemNames(st, lang).primary) : "—"}</td>
+                    {!trade && <td className={`${td} text-neutral-600`}>{st ? tr(itemNames(st, lang).primary) : "—"}</td>}
                     <td className={td}>
                       <span className={`rounded-full px-2 py-0.5 text-xs ${it.active ? "bg-emerald-50 text-emerald-700" : "bg-neutral-100 text-neutral-500"}`}>{it.active ? t("active") : t("inactive")}</span>
                     </td>
@@ -240,7 +246,7 @@ function ItemsTab({ data, setData, itemType, labels, readOnly }: { data: Masters
               })}
             </tbody>
           </table>
-          <p className="px-4 py-3 text-xs text-neutral-500">{t("orderHint")} {t("inactiveHint")}</p>
+          <p className="px-4 py-3 text-xs text-neutral-500">{trade ? w("inactiveHint") : `${t("orderHint")} ${t("inactiveHint")}`}</p>
         </div>
       </section>
 
@@ -287,6 +293,10 @@ function ItemForm(props: {
 }) {
   const { item, units, categories, storages, localLanguage, readOnly, itemType } = props;
   const { t, tr, lang, langName, unitLabel } = useI18n();
+  // a trader buys his products ready-made: they expire from when he receives them, he buys them
+  // from a vendor at a usual price, and there's no storage place or recipe to set
+  const { trade, w } = useBusiness();
+  const bought = trade || itemType !== "finished_good";
   const activeUnits = units.filter((u) => u.active || u.id === item?.unitId);
   const [f, setF] = useState({
     name: item?.name ?? "",
@@ -385,12 +395,12 @@ function ItemForm(props: {
               <span className="mt-1 block text-xs text-neutral-500">
                 {f.shelfLife === ""
                   ? tr("Leave empty if it doesn't expire")
-                  : itemType === "finished_good"
-                    ? tr("Expires {when} after it is made", { when: shelfLabel(Number(f.shelfLife), tr).toLowerCase() })
-                    : tr("Expires {when} after it is received", { when: shelfLabel(Number(f.shelfLife), tr).toLowerCase() })}
+                  : bought
+                    ? tr("Expires {when} after it is received", { when: shelfLabel(Number(f.shelfLife), tr).toLowerCase() })
+                    : tr("Expires {when} after it is made", { when: shelfLabel(Number(f.shelfLife), tr).toLowerCase() })}
               </span>
             </label>
-            <label className="block text-sm">
+            {!trade && <label className="block text-sm">
               <span className="mb-1 block text-neutral-600">{tr("Storage")}</span>
               <select value={f.storageId ?? ""} onChange={(e) => setF({ ...f, storageId: e.target.value ? Number(e.target.value) : null })} className={field} name="storage">
                 <option value="">{t("none")}</option>
@@ -398,7 +408,7 @@ function ItemForm(props: {
                   <option key={s.id} value={s.id}>{tr(itemNames(s, lang).primary)}{s.condition ? ` (${tr(s.condition)})` : ""}</option>
                 ))}
               </select>
-            </label>
+            </label>}
           </div>
           <label className="block text-sm">
             <span className="mb-1 block text-neutral-600">{t("category")}</span>
@@ -413,10 +423,10 @@ function ItemForm(props: {
             <input type="checkbox" className="mt-0.5" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} name="active" />
             <span>
               {t("active")}
-              <span className="block text-xs text-neutral-500">{t("inactiveHint")}</span>
+              <span className="block text-xs text-neutral-500">{w("inactiveHint")}</span>
             </span>
           </label>
-          {itemType !== "finished_good" && (
+          {bought && (
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-sm">
                 <span className="mb-1 block text-neutral-600">{tr("Usual vendor")}</span>
@@ -429,12 +439,12 @@ function ItemForm(props: {
                 <span className="mb-1 block text-neutral-600">{unit ? tr("Usual price (₹ per {unit})", { unit: unitLabel(unit.code) }) : tr("Usual price (₹ per unit)")}</span>
                 <input value={f.purchasePrice} onChange={(e) => setF({ ...f, purchasePrice: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" className={`${field} tabular`} name="purchasePrice" placeholder={tr("optional")} />
               </label>
-              <span className="col-span-2 -mt-1 text-xs text-neutral-500">{tr("Used to pre-fill purchase orders. Selling prices of products are in Masters → Prices.")}</span>
+              <span className="col-span-2 -mt-1 text-xs text-neutral-500">{trade ? tr("What you usually pay. It fills in the rate when you add stock bought. Selling prices are under Prices.") : tr("Used to pre-fill purchase orders. Selling prices of products are in Masters → Prices.")}</span>
             </div>
           )}
         </fieldset>
         {item && <AuditLine className="block text-xs text-neutral-500" updatedBy={item.updatedBy} updatedAt={item.updatedAt} />}
-        {item && itemType === "finished_good" && (
+        {item && itemType === "finished_good" && !trade && (
           <Link href={`/bom?item=${item.id}`} className="block rounded border border-neutral-200 px-3 py-2 text-sm text-brand hover:bg-orange-50">
             {tr("Bill of materials for {name} →", { name: itemNames(item, lang).primary })}
           </Link>

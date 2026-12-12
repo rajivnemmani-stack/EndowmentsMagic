@@ -86,4 +86,11 @@ export const common: Dictionary = {
   "by {name}": "{name} ద్వారా",
   "You don't have access to this screen": "ఈ స్క్రీన్ చూడటానికి మీకు అనుమతి లేదు",
   "Go to home": "హోమ్‌కు వెళ్ళండి",
+  "What you sell. Set each one's price under Prices; a customer group can have its own prices.": "మీరు అమ్మేవి. ప్రతిదాని ధర ధరలు లో పెట్టండి; ఒక కస్టమర్ గ్రూప్\u200cకు వేరే ధరలు ఉండవచ్చు.",
+  "What you usually pay. It fills in the rate when you add stock bought. Selling prices are under Prices.": "మీరు సాధారణంగా చెల్లించే ధర. కొన్న సరుకు నమోదు చేసినప్పుడు రేటు దీంతో నిండుతుంది. అమ్మకపు ధరలు ధరలు లో ఉంటాయి.",
+  "Record what you buy from a vendor in Stock bought.": "వెండర్ నుంచి కొన్నది కొన్న సరుకు లో నమోదు చేయండి.",
+  "Damaged / given free": "పాడైనవి / ఉచితంగా ఇచ్చినవి",
+  "Inactive items disappear from new sheets and forms; past months keep them.": "నిలిపివేసిన వస్తువులు కొత్త షీట్లలో రావు; గత నెలల్లో ఉంటాయి.",
+  "An inactive product can't go on new bills; past bills keep it.": "నిలిపివేసిన ఉత్పత్తి కొత్త బిల్లుల్లో రాదు; పాత బిల్లుల్లో ఉంటుంది.",
+  "Sale on a bill (already in the books)": "బిల్లుపై అమ్మకం (ఇప్పటికే లెక్కల్లో ఉంది)",
 };

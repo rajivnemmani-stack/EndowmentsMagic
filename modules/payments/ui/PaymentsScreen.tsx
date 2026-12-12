@@ -335,7 +335,7 @@ function DueDetail({ due: d, data, edit, onClose, reload }: { due: DueDTO; data:
       </div>
       <dl className="grid grid-cols-3 gap-y-1.5">
         <dt className="text-neutral-500">{tr("For")}</dt><dd className="col-span-2">{d.description}{d.billNo && ` (${tr("bill {no}", { no: d.billNo })})`}</dd>
-        <dt className="text-neutral-500">{tr("Accounted as")}</dt><dd className="col-span-2">{d.accountName ? tr(d.accountName) : tr("Goods receipt (already in the books)")}</dd>
+        <dt className="text-neutral-500">{tr("Accounted as")}</dt><dd className="col-span-2">{d.accountName ? tr(d.accountName) : d.direction === "receive" ? tr("Sale on a bill (already in the books)") : tr("Goods receipt (already in the books)")}</dd>
         <dt className="text-neutral-500">{tr("Bill date")}</dt><dd className="col-span-2">{formatDay(d.billDate, locale)}</dd>
         <dt className="text-neutral-500">{tr("Due date")}</dt><dd className="col-span-2">{formatDay(d.dueDate, locale)} <span className="text-neutral-500">({tr("{n}-day term", { n: life.termDays })})</span></dd>
         <dt className="text-neutral-500">{tr("Amount")}</dt><dd className="col-span-2 tabular-nums">{formatRupees(d.amount)}</dd>

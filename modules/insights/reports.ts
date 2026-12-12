@@ -9,7 +9,8 @@ import type { Actor } from "@/modules/identity";
 import { addDays, type PeriodRange, q3, r2, todayIST } from "@/modules/platform/client";
 import { listLots } from "@/modules/inventory";
 import { isExpired } from "@/modules/inventory/client";
-import type { Permission } from "@/modules/identity/client";
+import { businessKind, type BusinessKind, type Permission } from "@/modules/identity/client";
+import { TRADE_REPORTS } from "./trade-reports";
 
 /**
  * Report registry. Each report = metadata + a function returning a generic table, so the screen,
@@ -32,15 +33,19 @@ export interface ReportTable {
 }
 export interface ReportMeta {
   key: string;
-  group: "Sales & production" | "Materials" | "Inventory" | "Purchases & donations" | "Accounts";
+  group: "Sales & profit" | "Money owed" | "Sales & production" | "Materials" | "Inventory" | "Purchases & donations" | "Purchases" | "Accounts";
   title: string;
   description: string;
   /** reports show only to roles that can see the underlying module */
   permission: Permission;
 }
-interface ReportDef extends ReportMeta {
+export interface ReportDef extends ReportMeta {
+  /** the kinds of business it is for (default: a temple's) */
+  kinds?: BusinessKind[];
   run: (me: Actor, p: PeriodRange) => Promise<ReportTable>;
 }
+/** Shown to every kind of business. */
+const ALL_KINDS: BusinessKind[] = ["temple", "trade"];
 
 const TYPE_LABEL: Record<string, string> = { finished_good: "Finished good", raw_material: "Raw material", packing_material: "Packing material" };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -269,6 +274,7 @@ const REPORTS: ReportDef[] = [
   },
   {
     key: "stock-movement",
+    kinds: ALL_KINDS,
     group: "Inventory",
     title: "Stock movement (opening → closing)",
     description: "Opening, in, out and closing stock for every item.",
@@ -323,6 +329,7 @@ const REPORTS: ReportDef[] = [
   },
   {
     key: "expiry-wastage",
+    kinds: ALL_KINDS,
     group: "Inventory",
     title: "Expiry & wastage",
     description: "Stock written off as expired in the period, wastage % of stock brought in, and expired stock still on hand.",
@@ -463,6 +470,7 @@ const MORE_REPORTS: ReportDef[] = [
   },
   {
     key: "purchases-by-vendor",
+    kinds: ALL_KINDS,
     group: "Purchases & donations",
     title: "Purchases by vendor",
     description: "Value bought from each vendor in the period, and what is still owed to them today.",
@@ -550,15 +558,21 @@ const MORE_REPORTS: ReportDef[] = [
   },
 ];
 REPORTS.push(...MORE_REPORTS);
+// a trader's own reports come first in his list
+REPORTS.unshift(...TRADE_REPORTS);
+
+/** Is this report for this person's kind of business, and may their role see it? */
+const visible = (me: Actor, r: ReportDef) => (r.kinds ?? ["temple"]).includes(businessKind(me.tenant.modules)) && me.permissions.has(r.permission);
 
 export function reportCatalogue(me: Actor): ReportMeta[] {
-  return REPORTS.filter((r) => me.permissions.has(r.permission)).map(({ run: _run, ...m }) => m); // eslint-disable-line @typescript-eslint/no-unused-vars
+  const trade = businessKind(me.tenant.modules) === "trade";
+  return REPORTS.filter((r) => visible(me, r)).map(({ run: _run, kinds: _kinds, ...m }) => (trade && m.group === "Purchases & donations" ? { ...m, group: "Purchases" } : m)); // eslint-disable-line @typescript-eslint/no-unused-vars
 }
 
 export async function runReport(me: Actor, key: string, period: PeriodRange): Promise<ReportMeta & ReportTable & { period: PeriodRange; generatedAt: string; generatedBy: string }> {
   const def = REPORTS.find((r) => r.key === key);
   if (!def) throw new ApiError(404, "not_found", "Unknown report");
-  if (!me.permissions.has(def.permission)) throw new ApiError(403, "forbidden", "Your role can't see this report");
-  const { run: _run, ...meta } = def; // eslint-disable-line @typescript-eslint/no-unused-vars
+  if (!visible(me, def)) throw new ApiError(403, "forbidden", "Your role can't see this report");
+  const { run: _run, kinds: _kinds, ...meta } = def; // eslint-disable-line @typescript-eslint/no-unused-vars
   return { ...meta, ...(await def.run(me, period)), period, generatedAt: new Date().toISOString(), generatedBy: me.displayName };
 }

@@ -8,7 +8,7 @@ import { addDays, q3, r2 } from "@/modules/platform/client";
 import { billLateness, type CreditScore } from "@/modules/payments/client";
 import { listBills } from "./bills";
 import { tradeSummary } from "./summary";
-import type { CustomerRowDTO, StockAlertDTO, TradeHomeDTO } from "./types";
+import type { CustomerRowDTO, StockAlertDTO, TradeHomeDTO, TradeSummaryDTO } from "./types";
 
 /** Fewer days of stock than this (at the last 30 days' pace) is "running low". */
 const LOW_DAYS = 14;
@@ -34,7 +34,10 @@ export async function stockAlerts(me: Actor, today: string): Promise<StockAlertD
 export async function tradeHome(me: Actor, today: string): Promise<TradeHomeDTO> {
   const monthStart = `${today.slice(0, 8)}01`;
   const [day, month, lowStock] = await Promise.all([tradeSummary(me.orgId, today, today, today), tradeSummary(me.orgId, monthStart, today, today), stockAlerts(me, today)]);
-  return { today: day, month, lowStock };
+  // what the goods cost and the profit are the owner's business: shown only to those who see reports
+  const seesProfit = me.permissions.has("reports.view");
+  const shown = (s: TradeSummaryDTO): TradeSummaryDTO => (seesProfit ? s : { ...s, costOfGoods: 0, grossProfit: 0, expenses: 0, profit: 0, stockValue: 0 });
+  return { today: shown(day), month: shown(month), lowStock, seesProfit };
 }
 
 const NEW: CreditScore = { score: null, grade: "new", now: null, avgDaysLate: null, promisesKept: 0, promisesBroken: 0, promisesPartly: 0, reasons: [] };

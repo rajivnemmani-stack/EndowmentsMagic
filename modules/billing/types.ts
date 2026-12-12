@@ -95,6 +95,8 @@ export interface TradeHomeDTO {
   today: TradeSummaryDTO;
   month: TradeSummaryDTO;
   lowStock: StockAlertDTO[];
+  /** false: cost, profit and stock value are left out (zero) for this person */
+  seesProfit: boolean;
 }
 
 /** A customer with what they owe today. */

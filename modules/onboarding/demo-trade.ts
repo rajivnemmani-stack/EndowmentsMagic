@@ -27,6 +27,7 @@ export async function seedTradeSetup(db: Executor, orgId: number): Promise<void>
   await seedSuppliers(db, orgId, [{ name: "Haridwar Pooja Wholesale", phone: "+91 90000 00090" }]);
   await seedPrices(db, orgId, { Rosewater: 90, Gangajal: 90, Goupanchakam: 90 }, "2026-04-01");
   await seedUser(db, orgId, { username: "trader", displayName: "Owner", role: "admin", password: "trader123", phone: process.env.DEMO_TRADER_PHONE || "+91 90000 00001" });
+  await seedUser(db, orgId, { username: "shopstaff", displayName: "Shop staff", role: "staff", password: "staff123" });
 }
 
 /** Step 2, after it commits: groups, customers, stock and history, through the real APIs. */

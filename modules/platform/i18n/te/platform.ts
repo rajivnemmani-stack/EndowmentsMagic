@@ -137,4 +137,7 @@ export const platform: Dictionary = {
   "This app can't send emails yet, so no link went to {email}.": "ఈ యాప్ ఇంకా ఈమెయిల్స్ పంపలేదు, కాబట్టి {email} కు లింక్ వెళ్లలేదు.",
   "Ask your administrator to set a new password for you (Setup → Users). They can tell it to you on the phone, and you choose your own when you sign in.": "మీకు కొత్త పాస్‌వర్డ్ పెట్టమని మీ నిర్వాహకుడిని అడగండి (సెటప్ → వినియోగదారులు). వారు ఫోన్‌లో చెప్పగలరు, సైన్ ఇన్ అయ్యాక మీరు మీ సొంత పాస్‌వర్డ్ ఎంచుకుంటారు.",
   "This person also works elsewhere, so only they (or an administrator there) can change their mobile number or email": "ఈ వ్యక్తి వేరే చోట కూడా పని చేస్తున్నారు, కాబట్టి వారు (లేదా అక్కడి నిర్వాహకుడు) మాత్రమే వారి మొబైల్ నంబర్ లేదా ఈమెయిల్ మార్చగలరు",
+  "Leave {name}? You stop seeing its screens until you open it again. Its data and people are not touched.": "{name} నుండి బయటకు రావాలా? మళ్లీ తెరిచే వరకు దాని స్క్రీన్లు మీకు కనిపించవు. దాని డేటా, వ్యక్తులు మారరు.",
+  "Open or create another business first, so you have somewhere to go.": "ముందు మరో వ్యాపారాన్ని తెరవండి లేదా సృష్టించండి, అప్పుడు మీకు వెళ్లడానికి చోటు ఉంటుంది.",
+  "Leave this business": "ఈ వ్యాపారం నుండి బయటకు రండి",
 };

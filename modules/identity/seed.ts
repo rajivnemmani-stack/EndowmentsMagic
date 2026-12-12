@@ -1,16 +1,45 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
 import type { Executor } from "@/modules/platform";
 import { hashPassword } from "./password";
-import { ADMIN_PERMISSIONS, SEED_USERS, SYSTEM_ROLES } from "./permissions";
+import { and, eq, inArray } from "drizzle-orm";
+import type { BusinessKind } from "./business";
+import { ADMIN_PERMISSIONS, SEED_USERS, SYSTEM_ROLES, TRADE_ROLES } from "./permissions";
 import { roles, userAccess, users } from "./schema";
 
 /**
- * Built-in roles for an entity. Roles added in later releases appear for old entities too, and the
- * Administrator always holds every permission (including new ones and final approval). Idempotent.
+ * Built-in roles for an entity, by kind of business. Roles added in later releases appear for old
+ * entities too, and the Administrator / Owner always holds every permission (including new ones and
+ * final approval). A trading business first set up with the temple's roles is moved to its own:
+ * built-in roles nobody changed get the trade name and rights, and temple-only ones nobody holds
+ * are removed (one someone still holds is kept, so no one loses access). Idempotent.
  */
-export async function ensureSystemRoles(db: Executor, orgId: number): Promise<void> {
-  await db.insert(roles).values(SYSTEM_ROLES.map((r) => ({ ...r, orgId, isSystem: true }))).onConflictDoNothing();
+export async function ensureSystemRoles(db: Executor, orgId: number, kind: BusinessKind = "temple"): Promise<void> {
+  const preset = kind === "trade" ? TRADE_ROLES : SYSTEM_ROLES;
+  if (kind === "trade") {
+    for (const r of TRADE_ROLES) {
+      const temple = SYSTEM_ROLES.find((s) => s.code === r.code);
+      if (temple && temple.name !== r.name)
+        await db
+          .update(roles)
+          .set({ name: r.name, description: r.description, permissions: r.permissions })
+          .where(and(eq(roles.orgId, orgId), eq(roles.code, r.code), eq(roles.isSystem, true), eq(roles.name, temple.name)));
+    }
+    const templeOnly = SYSTEM_ROLES.map((r) => r.code).filter((c) => !TRADE_ROLES.some((t) => t.code === c));
+    const unused = await db
+      .select({ id: roles.id })
+      .from(roles)
+      .where(and(eq(roles.orgId, orgId), eq(roles.isSystem, true), inArray(roles.code, templeOnly)));
+    if (unused.length) {
+      const ids = unused.map((r) => r.id);
+      const held = new Set([
+        ...(await db.select({ id: users.roleId }).from(users).where(inArray(users.roleId, ids))).map((r) => r.id),
+        ...(await db.select({ id: userAccess.roleId }).from(userAccess).where(inArray(userAccess.roleId, ids))).map((r) => r.id),
+      ]);
+      const drop = ids.filter((id) => !held.has(id));
+      if (drop.length) await db.delete(roles).where(and(eq(roles.orgId, orgId), inArray(roles.id, drop)));
+    }
+  }
+  await db.insert(roles).values(preset.map((r) => ({ ...r, orgId, isSystem: true }))).onConflictDoNothing();
   await db.update(roles).set({ permissions: ADMIN_PERMISSIONS }).where(and(eq(roles.orgId, orgId), eq(roles.code, "admin")));
 }
 

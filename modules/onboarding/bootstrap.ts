@@ -2,10 +2,10 @@ import "server-only";
 import { seedRecipes } from "@/modules/bom";
 import { ORG_PRESETS, seedCatalogPreset, seedItems, setUsualVendor } from "@/modules/catalog";
 import { ensureChart } from "@/modules/finance";
-import { createFirstAdmin, ensureSystemRoles, planModules, PLANS, seedTestUsers } from "@/modules/identity";
+import { businessKind, createFirstAdmin, ensureSystemRoles, planModules, PLANS, seedTestUsers } from "@/modules/identity";
 import { listClients, seedSuppliers } from "@/modules/parties";
 import { seedPrices } from "@/modules/pricing";
-import { allOrganizations, createOrganization, createTenant, type Executor, getDb } from "@/modules/platform";
+import { allOrganizations, createOrganization, createTenant, type Executor, getDb, tenantOfOrg } from "@/modules/platform";
 import type { OrgLabels, OrgType } from "@/modules/platform/client";
 import { DEMO_TRADE, seedTradeHistory, seedTradeSetup } from "./demo-trade";
 import { DEMO_BOMS, DEMO_ITEMS, DEMO_ORG, DEMO_PACKING, DEMO_RAW_MATERIALS, DEMO_SALE_PRICES, DEMO_VENDORS } from "./demo-data";
@@ -38,7 +38,7 @@ export async function bootstrap(): Promise<void> {
 
 /** Defaults every entity must have. */
 async function ensureDefaults(db: Executor, orgId: number) {
-  await ensureSystemRoles(db, orgId);
+  await ensureSystemRoles(db, orgId, businessKind((await tenantOfOrg(db, orgId)).modules));
   await ensureChart(db, orgId);
 }
 

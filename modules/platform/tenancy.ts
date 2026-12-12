@@ -62,10 +62,16 @@ export const OrgInput = z.object({
 export async function updateOrg(me: Who, input: z.infer<typeof OrgInput>): Promise<OrgDTO> {
   const db = await getDb();
   const org = await getOrg(me.orgId);
-  await db
-    .update(organizations)
-    .set({ ...input, updatedBy: me.username, updatedAt: sql`now()` })
-    .where(eq(organizations.id, org.id));
+  await db.transaction(async (tx) => {
+    await tx
+      .update(organizations)
+      .set({ ...input, updatedBy: me.username, updatedAt: sql`now()` })
+      .where(eq(organizations.id, org.id));
+    // a business with a single entity (a shop) has one name: the business list and switcher follow it
+    const [{ tenantId }] = await tx.select({ tenantId: organizations.tenantId }).from(organizations).where(eq(organizations.id, org.id));
+    const siblings = await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.tenantId, tenantId));
+    if (siblings.length === 1 && input.name) await tx.update(tenants).set({ name: input.name, updatedBy: me.username, updatedAt: sql`now()` }).where(eq(tenants.id, tenantId));
+  });
   return getOrg(me.orgId);
 }
 

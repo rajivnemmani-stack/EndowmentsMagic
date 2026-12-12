@@ -217,4 +217,9 @@ export const admin: Dictionary = {
   "Change my password": "నా పాస్‌వర్డ్ మార్చు",
   "Type the new password (at least 8 characters) first": "ముందు కొత్త పాస్‌వర్డ్ రాయండి (కనీసం 8 అక్షరాలు)",
   "Password changed. Use it the next time you sign in.": "పాస్‌వర్డ్ మారింది. తదుపరి సైన్ ఇన్‌లో దీన్ని వాడండి.",
+  "Staff": "సిబ్బంది",
+  "Viewer": "వీక్షకుడు",
+  "Everything: bills, money received, prices, profit, people and settings": "అన్నీ: బిల్లులు, వచ్చిన డబ్బు, ధరలు, లాభం, వ్యక్తులు, సెట్టింగ్‌లు",
+  "Makes bills, checks stock and records stock bought. Can't take money, see profit, change prices or add people": "బిల్లులు చేస్తారు, నిల్వ చూస్తారు, కొన్న సరుకు నమోదు చేస్తారు. డబ్బు తీసుకోలేరు, లాభం చూడలేరు, ధరలు మార్చలేరు, వ్యక్తులను చేర్చలేరు",
+  "Sees everything, including reports and profit, and changes nothing (for an accountant)": "నివేదికలు, లాభంతో సహా అన్నీ చూస్తారు, ఏమీ మార్చలేరు (అకౌంటెంట్ కోసం)",
 };

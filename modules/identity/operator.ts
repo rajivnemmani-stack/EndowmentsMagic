@@ -117,6 +117,30 @@ export async function peopleByEntity(orgIds: number[]): Promise<Map<number, { pe
 }
 
 /**
+ * Stop working in a business you opened (you can open it again any time). Refused when it is the
+ * only business you can go to, or when nobody else there could manage it (add its owner first).
+ */
+export async function leaveBusiness(me: Actor, tenantId: number): Promise<{ entityId: number }> {
+  const db = await getDb();
+  const orgIds = (await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.tenantId, tenantId))).map((r) => r.id);
+  if (!orgIds.length || !me.tenants.some((t) => t.id === tenantId)) throw new ApiError(409, "not_member", "You are not working in this business");
+  const other = me.tenants.find((t) => t.id !== tenantId);
+  if (!other) throw new ApiError(409, "last_business", "This is the only business you can open. Open or create another one first, so you have somewhere to go.");
+  const managers = await db
+    .select({ id: users.id })
+    .from(userAccess)
+    .innerJoin(users, eq(users.id, userAccess.userId))
+    .innerJoin(roles, eq(roles.id, userAccess.roleId))
+    .where(and(inArray(userAccess.orgId, orgIds), eq(userAccess.active, true), eq(users.active, true), eq(roles.code, "admin")));
+  if (!managers.some((m) => m.id !== me.id))
+    throw new ApiError(409, "no_owner", "Nobody else can manage this business yet. Add its owner first (Users, New user, role Owner), then leave.");
+  await db.update(userAccess).set({ active: false, updatedBy: me.username }).where(and(eq(userAccess.userId, me.id), inArray(userAccess.orgId, orgIds)));
+  const stay = me.tenant.id === tenantId ? other.entityId : me.orgId;
+  await rememberEntity(stay);
+  return { entityId: stay };
+}
+
+/**
  * Open a business to help its owner: the operator becomes an Administrator of its first entity
  * (visible to the owner on the Users screen, who can remove it) and this browser switches to it.
  */

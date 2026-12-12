@@ -70,6 +70,26 @@ export const SYSTEM_ROLES: { code: string; name: string; description: string; pe
   { code: "viewer", name: "Auditor / Viewer", description: "Read-only access", permissions: ["approvals.view", "payments.view", "billing.view", "messages.view", "projections.view", "masters.view", "bom.view", "inventory.view", "reports.view", "sales.view", "purchases.view", "dashboard.view", "accounts.view"] },
 ];
 
+/**
+ * A trading business's built-in roles: the owner, the people who help in the shop, and someone who
+ * only looks (an accountant). Only the owner takes money, sees profit, changes prices or manages people.
+ */
+export const TRADE_ROLES: { code: string; name: string; description: string; permissions: Permission[] }[] = [
+  { code: "admin", name: "Owner", description: "Everything: bills, money received, prices, profit, people and settings", permissions: ADMIN_PERMISSIONS },
+  {
+    code: "staff",
+    name: "Staff",
+    description: "Makes bills, checks stock and records stock bought. Can't take money, see profit, change prices or add people",
+    permissions: ["billing.view", "billing.edit", "masters.view", "inventory.view", "inventory.move", "purchases.view", "purchases.receive", "messages.view"],
+  },
+  {
+    code: "viewer",
+    name: "Viewer",
+    description: "Sees everything, including reports and profit, and changes nothing (for an accountant)",
+    permissions: ["billing.view", "payments.view", "masters.view", "inventory.view", "purchases.view", "reports.view", "messages.view", "accounts.view"],
+  },
+];
+
 /** Seeded test accounts (POC). Passwords are printed in the README; change them before any real use. */
 export const SEED_USERS = [
   { username: "admin", displayName: "Administrator", role: "admin", password: "admin123" },

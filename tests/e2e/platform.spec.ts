@@ -144,3 +144,22 @@ test("sign-in by email: forgot password, the link (shown to operators while emai
   expect((await visitor.request.post("/api/auth/login", { data: { username: email, password: "lalitha123" } })).ok()).toBeTruthy();
   await ctx.close();
 });
+
+test("platform: the operator opens a business to look around, then leaves it again", async ({ page }) => {
+  await actAs(page, "admin");
+  const list = async () => ((await (await page.request.get("/api/platform/businesses")).json()).businesses as { id: number; name: string }[]);
+  const trade = (await list()).find((b) => b.name === "Sri Pooja Traders (demo)")!;
+  const mine = async () => ((await (await page.request.get("/api/auth/me")).json()).me.tenants as { name: string }[]).map((t) => t.name);
+  expect((await page.request.post(`/api/platform/businesses/${trade.id}/open`, { data: {} })).ok()).toBeTruthy();
+  expect(await mine()).toContain(trade.name);
+
+  // the trader's business has its own owner, so the operator may leave; back in the temple
+  await page.goto("/platform");
+  await page.getByTestId("biz-Sri Pooja Traders (demo)").click();
+  page.once("dialog", (d) => void d.accept());
+  await page.getByTestId("biz-leave").click();
+  await expect(page.getByTestId("org-name")).toHaveText("Sri Demo Devasthanam");
+  expect(await mine()).not.toContain(trade.name);
+  // leaving again: not working there any more
+  expect((await page.request.post(`/api/platform/businesses/${trade.id}/leave`, { data: {} })).status()).toBe(409);
+});

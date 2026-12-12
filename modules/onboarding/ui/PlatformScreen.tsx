@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { MODULE_INFO, moduleAccess, PLANS, planModules, useSession } from "@/modules/identity/client";
-import { errorText, formatDay, msg, send, useI18n, useJson } from "@/modules/platform/client";
+import { errorText, formatDay, msg, send, sendNow, useI18n, useJson } from "@/modules/platform/client";
 import type { BusinessDTO } from "../types";
 
 const BUSINESS_TYPES = [
@@ -128,6 +128,8 @@ function BusinessDetail({ b, reload }: { b: BusinessDTO; reload: () => Promise<v
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const here = me?.tenant.id === b.id;
+  // the operator works inside a business only while helping; leaving is allowed once there is somewhere else to go
+  const member = !!me?.tenants.some((t) => t.id === b.id);
 
   async function patch(body: { modules?: string[]; status?: "active" | "suspended" }, label: string, ok: string) {
     setBusy(label);
@@ -156,6 +158,18 @@ function BusinessDetail({ b, reload }: { b: BusinessDTO; reload: () => Promise<v
       setBusy(null);
     }
   }
+  async function leaveIt() {
+    if (!window.confirm(tr("Leave {name}? You stop seeing its screens until you open it again. Its data and people are not touched.", { name: b.name }))) return;
+    setBusy("leave");
+    setNote(null);
+    try {
+      const r = await sendNow<{ entityId: number }>(`/api/platform/businesses/${b.id}/leave`, "POST", {});
+      await switchEntity(r.entityId);
+    } catch (x) {
+      setNote({ ok: false, text: tr(errorText(x)) });
+      setBusy(null);
+    }
+  }
   const suspended = b.status === "suspended";
 
   return (
@@ -173,6 +187,13 @@ function BusinessDetail({ b, reload }: { b: BusinessDTO; reload: () => Promise<v
         ) : (
           <button type="button" onClick={() => void openIt()} disabled={!!busy} data-testid="biz-open" className="rounded-lg bg-brand px-3 py-2 text-sm font-semibold text-white disabled:opacity-40">
             {tr("Open this business")}
+          </button>
+        )}
+        {member && (
+          <button type="button" onClick={() => void leaveIt()} disabled={!!busy || (me?.tenants.length ?? 0) < 2} data-testid="biz-leave"
+            title={(me?.tenants.length ?? 0) < 2 ? tr("Open or create another business first, so you have somewhere to go.") : undefined}
+            className="rounded-lg border border-neutral-300 px-3 py-2 text-sm font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40">
+            {tr("Leave this business")}
           </button>
         )}
         <button type="button" disabled={!!busy} data-testid={suspended ? "biz-reactivate" : "biz-suspend"}

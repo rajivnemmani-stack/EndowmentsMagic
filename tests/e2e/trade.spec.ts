@@ -213,3 +213,30 @@ test("trade: a trader's own app: his menu only, temple screens send him home, hi
   await expect(page.getByText(/Donations/)).toHaveCount(0);
   expect((await page.request.get("/api/reports/production?kind=month&period=2026-12")).status()).toBe(403);
 });
+
+test("trade: Owner, Staff and Viewer; staff make bills but don't see profit or take money; the temple keeps its roles", async ({ page }) => {
+  const roleNames = async () => ((await (await page.request.get("/api/users")).json()).roles as { name: string }[]).map((r) => r.name).sort();
+  await actAs(page, "trader");
+  expect(await roleNames()).toEqual(["Owner", "Staff", "Viewer"]);
+
+  await actAs(page, "shopstaff");
+  await page.goto("/bills");
+  await expect(page.getByTestId("home-new-bill")).toBeVisible();
+  await expect(page.getByTestId("home-money")).toHaveCount(0);
+  await expect(page.getByTestId("home-tiles")).toContainText("Sales");
+  await expect(page.getByTestId("home-tiles")).not.toContainText("Profit");
+  await expect(page.getByTestId("home-tiles")).not.toContainText("Stock value");
+  const home = await (await page.request.get("/api/bills/home")).json();
+  expect(home.seesProfit).toBe(false);
+  expect(home.month.profit).toBe(0);
+  expect(home.month.costOfGoods).toBe(0);
+  // no reports, users or settings in the menu, and their APIs refuse
+  const menu = page.locator("header");
+  for (const name of ["Reports", "Setup"]) await expect(menu.getByRole("link", { name: new RegExp(`^${name}`) }).or(menu.getByRole("button", { name: new RegExp(`^${name}`) }))).toHaveCount(name === "Setup" ? 1 : 0);
+  expect((await page.request.get("/api/reports/trade-profit?kind=month&period=2026-12")).status()).toBe(403);
+  expect((await page.request.get("/api/users")).status()).toBe(403);
+
+  // the temple is untouched: still its own roles
+  await actAs(page, "admin");
+  expect(await roleNames()).toEqual(expect.arrayContaining(["Administrator", "Executive Officer", "Data Entry Clerk", "Accountant", "Auditor / Viewer"]));
+});

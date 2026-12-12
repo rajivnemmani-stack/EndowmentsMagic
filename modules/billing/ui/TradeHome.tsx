@@ -52,11 +52,11 @@ export function TradeHome({ nav, setup }: { nav: Nav; setup: Setup | null }) {
                 {period === "today" ? formatDayShort(today, locale) : `${formatDayShort(s.from, locale)} - ${formatDayShort(s.to, locale)}`}
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4" data-testid="home-tiles">
+            <div className={`grid grid-cols-2 gap-2 sm:gap-3 ${data.seesProfit ? "lg:grid-cols-4" : ""}`} data-testid="home-tiles">
               <Tile label={tr("Sales")} value={rs(s.sales)} note={s.billCount === 1 ? tr("1 bill") : tr("{n} bills", { n: s.billCount })} />
-              <Tile label={tr("Profit")} value={rs(s.profit)} tone={s.profit < 0 ? "bad" : "good"} note={tr("after cost {cost} and expenses {exp}", { cost: rs(s.costOfGoods), exp: rs(s.expenses) })} />
+              {data.seesProfit && <Tile label={tr("Profit")} value={rs(s.profit)} tone={s.profit < 0 ? "bad" : "good"} note={tr("after cost {cost} and expenses {exp}", { cost: rs(s.costOfGoods), exp: rs(s.expenses) })} />}
               <Tile label={tr("Money received")} value={rs(s.received)} />
-              <Tile label={tr("Stock value")} value={rs(s.stockValue)} note={tr("at cost price")} />
+              {data.seesProfit && <Tile label={tr("Stock value")} value={rs(s.stockValue)} note={tr("at cost price")} />}
             </div>
           </section>
 

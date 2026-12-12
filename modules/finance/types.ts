@@ -51,3 +51,32 @@ export interface Statement {
   /** trial balance / balance sheet checks */
   balanced?: boolean;
 }
+
+/** One payment out of cash / bank, as the shop owner sees it. */
+export interface SpendEntryDTO {
+  id: number;
+  voucherNo: string;
+  date: string;
+  /** paid this vendor; else `category` is the running cost (account code) */
+  vendor: string | null;
+  category: string | null;
+  amount: number;
+  paidBy: "cash" | "online";
+  note: string | null;
+  /** paid on the spot when the stock was bought (follows that entry; not undone here) */
+  fromStock: boolean;
+  canUndo: boolean;
+  cancelled: boolean;
+}
+
+export interface SpendDTO {
+  from: string;
+  to: string;
+  entries: SpendEntryDTO[];
+  /** bottles, transport, rent…: these come off the profit */
+  runningCosts: number;
+  /** settling what was bought (the goods' cost is counted when they are sold) */
+  paidToVendors: number;
+  /** still owed to each vendor today */
+  owed: { supplierId: number; name: string; owed: number }[];
+}

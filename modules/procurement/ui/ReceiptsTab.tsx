@@ -112,6 +112,8 @@ type Form = {
   receivedOn: string;
   invoiceNo: string;
   notes: string;
+  /** a trader's purchase: paid on the spot (cash / online) or on credit (owed to the vendor) */
+  paid?: "cash" | "online" | "credit";
   lines: Line[];
 };
 
@@ -193,6 +195,7 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
             ...base,
             source: mode,
             supplierId: mode === "vendor" ? f.supplierId : null,
+            paid: mode === "vendor" && ctx.trade && (f.paid ?? "cash") !== "credit" ? (f.paid ?? "cash") : null,
             donor: mode === "donor" ? { name: f.donor.name, phone: f.donor.phone || null, address: f.donor.address || null, pan: f.donor.pan || null } : null,
             lines: lines.map((l) => ({ itemId: l.itemId, qty: Number(l.qty), rate: l.rate === "" ? null : Number(l.rate), expiryDate: l.expiryDate || null })),
           };
@@ -267,6 +270,20 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
           <label className="block text-sm"><span className="mb-1 block font-medium">{tr("Vendor bill no.")}</span>
             <input value={f.invoiceNo} onChange={(e) => setF({ ...f, invoiceNo: e.target.value })} className={field} placeholder={tr("optional")} />
           </label>
+        )}
+        {mode === "vendor" && ctx.trade && (
+          <div className="text-sm sm:col-span-2">
+            <span className="mb-1 block font-medium">{tr("Paid")}</span>
+            <div className="inline-flex w-full rounded-lg border border-neutral-300 bg-white p-0.5 sm:w-auto" role="group">
+              {(["cash", "online", "credit"] as const).map((p) => (
+                <button key={p} type="button" aria-pressed={(f.paid ?? "cash") === p} onClick={() => setF({ ...f, paid: p })} data-testid={`mr-paid-${p}`}
+                  className={`flex-1 rounded-md px-4 py-1.5 sm:flex-none ${(f.paid ?? "cash") === p ? "bg-neutral-900 font-semibold text-white" : "text-neutral-700"}`}>
+                  {p === "cash" ? tr("Cash") : p === "online" ? tr("Online") : tr("Not yet (on credit)")}
+                </button>
+              ))}
+            </div>
+            {(f.paid ?? "cash") === "credit" && <span className="mt-1 block text-xs text-neutral-500">{tr("It shows under Money spent as owed to the vendor until you pay.")}</span>}
+          </div>
         )}
       </div>
 

@@ -19,7 +19,7 @@ export async function ensureChart(db: Executor, orgId: number): Promise<void> {
   await db
     .insert(accounts)
     .values(
-      CHART.map((c) => {
+      CHART.filter((c) => !temple || !c.businessOnly).map((c) => {
         const words = !temple && c.business ? c.business : c;
         return { orgId, code: c.code, name: words.name, nameLocal: words.nameLocal, type: c.type, groupName: c.group, isCash: !!c.isCash, systemKey: c.key ?? null };
       }),

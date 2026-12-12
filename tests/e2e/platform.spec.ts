@@ -52,7 +52,9 @@ test("platform: the operator creates a trading business, switches a module off f
   await expect(detail.getByTestId("mod-purchases")).not.toBeChecked();
   await owner.reload();
   await expect(owner.getByTestId("org-name")).toHaveText(name);
-  await expect(owner.getByTestId("nav-navGroupPurchases")).toHaveCount(0);
+  // only Money spent (the books) is left there, under its own name
+  await expect(owner.getByTestId("nav-navGroupPurchases")).toHaveText("Money spent");
+  await expect(owner.getByTestId("nav-navGroupPurchases")).toHaveAttribute("href", "/spent");
   expect((await owner.request.get("/api/purchases/receipts")).status()).toBe(403);
   // "Users and settings" can never be switched off
   await expect(detail.getByTestId("mod-admin")).toBeDisabled();

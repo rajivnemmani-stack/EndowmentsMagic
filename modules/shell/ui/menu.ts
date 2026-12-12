@@ -40,9 +40,10 @@ const TRADE_MENU: MenuGroup[] = [
   { label: "navGroupStock", paths: ["/inventory"], links: [{ href: "/inventory", label: "navGroupStock", perm: "inventory.view" }] },
   {
     label: "navGroupPurchases",
-    paths: ["/purchases"],
+    paths: ["/purchases", "/spent"],
     links: [
       { href: "/purchases?tab=receipts", label: "navStockBought", perm: "purchases.view" },
+      { href: "/spent", label: "navMoneySpent", perm: "accounts.view" },
       { href: "/purchases?tab=vendors", label: "navVendors", perm: "purchases.view" },
     ],
   },

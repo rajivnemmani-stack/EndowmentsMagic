@@ -240,3 +240,67 @@ test("trade: Owner, Staff and Viewer; staff make bills but don't see profit or t
   await actAs(page, "admin");
   expect(await roleNames()).toEqual(expect.arrayContaining(["Administrator", "Executive Officer", "Data Entry Clerk", "Accountant", "Auditor / Viewer"]));
 });
+
+test("trade: money spent: bottles come off the profit, stock bought on credit is owed until paid, paid on the spot is settled, undo", async ({ page }) => {
+  const r = page.request;
+  await actAs(page, "trader");
+  const today = todayIST();
+  const expenses = async () => (await (await r.get("/api/bills/home")).json()).month.expenses as number;
+  const spend = async () => (await (await r.get("/api/spend")).json()) as { entries: { voucherNo: string; vendor: string | null; amount: number; fromStock: boolean; cancelled: boolean }[]; owed: { name: string; owed: number }[] };
+  const e0 = await expenses();
+  // a vendor of its own, so other runs don't change what is owed
+  const vendor = `E2E Bottles ${Math.random().toString(36).slice(2, 7)}`;
+  expect((await r.post("/api/suppliers", { data: { name: vendor } })).ok()).toBe(true);
+  const supplierId = ((await (await r.get("/api/suppliers")).json()).suppliers as { id: number; name: string }[]).find((s) => s.name === vendor)!.id;
+  const rose = (await setup(r)).products.find((p) => p.name === "Rosewater")!;
+
+  // 200 bottles, paid in cash
+  await page.goto("/spent");
+  await page.getByTestId("spend-new").click();
+  await page.getByTestId("spend-cat-5801").click();
+  await page.getByTestId("spend-amount").fill("500");
+  await page.getByTestId("spend-note").fill("200 bottles");
+  await page.getByTestId("spend-save").click();
+  await expect(page.getByTestId("spend-toast")).toContainText("₹500");
+  await expect(page.getByTestId("spend-list")).toContainText("Packing: bottles, covers, boxes");
+  await expect(page.getByTestId("spend-list")).toContainText("200 bottles");
+  expect(await expenses()).toBe(e0 + 500);
+
+  // stock bought on credit: owed to the vendor until paid
+  const credit = await r.post("/api/purchases/receipts", {
+    data: { source: "vendor", supplierId, receivedOn: today, paid: null, lines: [{ itemId: rose.id, qty: 2, rate: 35, expiryDate: null, lotNo: null }] },
+  });
+  expect(credit.ok()).toBe(true);
+  await page.reload();
+  await expect(page.getByTestId(`owed-${vendor}`)).toContainText("₹70");
+  await page.getByTestId(`pay-${vendor}`).click();
+  await expect(page.getByTestId("spend-amount")).toHaveValue("70");
+  await page.getByTestId("spend-paid-online").click();
+  await page.getByTestId("spend-save").click();
+  await expect(page.getByTestId(`owed-${vendor}`)).toHaveCount(0);
+  await expect(page.getByTestId("spend-list")).toContainText(`Paid ${vendor}`);
+
+  // paid in cash when it was bought: settled at once, listed, never owed
+  const cash = await r.post("/api/purchases/receipts", {
+    data: { source: "vendor", supplierId, receivedOn: today, paid: "cash", lines: [{ itemId: rose.id, qty: 1, rate: 40, expiryDate: null, lotNo: null }] },
+  });
+  expect(cash.ok()).toBe(true);
+  const s = await spend();
+  expect(s.owed.find((o) => o.name === vendor)).toBeUndefined();
+  expect(s.entries.find((e) => e.vendor === vendor && e.fromStock)?.amount).toBe(40);
+  // paying a vendor is not a running cost: the goods' cost is counted when they are sold
+  expect(await expenses()).toBe(e0 + 500);
+
+  // a mistake: undo the bottles
+  await page.reload();
+  const row = page.getByTestId("spend-list").locator("li", { hasText: "200 bottles" });
+  page.once("dialog", (d) => void d.accept());
+  await row.getByTestId("spend-undo").click();
+  await expect(page.getByTestId("spend-toast")).toContainText("no longer counts");
+  expect(await expenses()).toBe(e0);
+
+  // staff don't see money spent
+  await actAs(page, "shopstaff");
+  expect((await r.get("/api/spend")).status()).toBe(403);
+  expect((await r.post("/api/spend", { data: { date: today, category: "5901", amount: 1, paidBy: "cash" } })).status()).toBe(403);
+});

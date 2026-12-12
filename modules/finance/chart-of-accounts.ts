@@ -15,6 +15,8 @@ interface ChartRow {
   key?: string;
   /** wording for businesses that are not temples (shops, traders…) */
   business?: { name: string; nameLocal: string };
+  /** only for businesses that are not temples (a shop's running costs) */
+  businessOnly?: boolean;
 }
 
 export const CHART: ChartRow[] = [
@@ -56,6 +58,10 @@ export const CHART: ChartRow[] = [
   { code: "5501", name: "Repairs & maintenance", nameLocal: "మరమ్మతులు", type: "expense", group: "Expenditure" },
   { code: "5601", name: "Bank charges", nameLocal: "బ్యాంకు ఛార్జీలు", type: "expense", group: "Expenditure" },
   { code: "5701", name: "Statutory contributions (Endowments Dept.)", nameLocal: "దేవాదాయ శాఖ చెల్లింపులు", type: "expense", group: "Expenditure" },
+  { code: "5801", name: "Packing: bottles, covers, boxes", nameLocal: "ప్యాకింగ్: సీసాలు, కవర్లు, డబ్బాలు", type: "expense", group: "Expenditure", businessOnly: true },
+  { code: "5802", name: "Transport & delivery", nameLocal: "రవాణా, డెలివరీ", type: "expense", group: "Expenditure", businessOnly: true },
+  { code: "5803", name: "Rent", nameLocal: "అద్దె", type: "expense", group: "Expenditure", businessOnly: true },
+  { code: "5804", name: "Phone & internet", nameLocal: "ఫోన్, ఇంటర్నెట్", type: "expense", group: "Expenditure", businessOnly: true },
   { code: "5901", name: "Other expenses", nameLocal: "ఇతర ఖర్చులు", type: "expense", group: "Expenditure" },
 ];
 

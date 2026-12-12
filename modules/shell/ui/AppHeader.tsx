@@ -112,10 +112,11 @@ function MainMenu() {
         {groups.map((g) => {
           const active = g === current;
           const cls = `whitespace-nowrap rounded px-2.5 py-1 ${active ? "bg-white/20 font-semibold" : "text-white/85 hover:bg-white/10"}`;
+          // a group left with one link (others switched off) is that link, under its own name
           if (g.links.length === 1)
             return (
               <Link key={g.label} href={g.links[0].href} aria-current={active ? "page" : undefined} className={cls} data-testid={compact ? undefined : `nav-${g.label}`} tabIndex={compact ? -1 : undefined}>
-                {t(g.label)}
+                {t(g.links[0].label)}
               </Link>
             );
           return <MenuDropdown key={g.label} group={g} className={cls} active={active} here={here} hidden={compact} />;

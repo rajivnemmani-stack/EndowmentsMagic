@@ -295,6 +295,8 @@ export const DirectReceiptInput = z
     receivedOn: day,
     invoiceNo: z.string().trim().max(60).nullish(),
     notes: z.string().trim().max(500).nullish(),
+    /** bought from a vendor and paid on the spot; null = on credit (owed to the vendor) */
+    paid: z.enum(["cash", "online"]).nullish(),
     lines: z
       .array(z.object({ itemId: z.number().int().positive(), qty, rate: money, expiryDate: day.nullish(), lotNo: z.string().trim().max(40).nullish() }))
       .min(1, "Add at least one item")
@@ -303,6 +305,7 @@ export const DirectReceiptInput = z
   .superRefine((v, ctx) => {
     if (v.source === "vendor" && !v.supplierId) ctx.addIssue({ code: "custom", message: "Pick the vendor", path: ["supplierId"] });
     if (v.source === "donor" && !v.donor) ctx.addIssue({ code: "custom", message: "Enter the donor's name", path: ["donor"] });
+    if (v.source === "donor" && v.paid) ctx.addIssue({ code: "custom", message: "A donation is not paid for", path: ["paid"] });
   });
 
 /**
@@ -337,7 +340,7 @@ export async function receiveDirect(tx: Tx, me: Actor, input: z.infer<typeof Dir
     grnId: grn.id,
     grnNo,
     date: input.receivedOn,
-    from: supplier ? { kind: "vendor", supplierId: supplier.id, name: supplier.name } : { kind: "donor", name: donor!.name },
+    from: supplier ? { kind: "vendor", supplierId: supplier.id, name: supplier.name, paid: input.paid ?? null } : { kind: "donor", name: donor!.name },
     note: `${supplier ? supplier.name : `Donation from ${donor!.name}`}${input.invoiceNo ? ` · bill ${input.invoiceNo}` : ""}`,
     lines: input.lines.map((l) => {
       const price = known.get(l.itemId)?.purchasePrice;
@@ -356,7 +359,7 @@ async function recordReceipt(
     grnId: number;
     grnNo: string;
     date: string;
-    from: { kind: "vendor"; supplierId: number; name: string } | { kind: "donor"; name: string };
+    from: { kind: "vendor"; supplierId: number; name: string; paid?: "cash" | "online" | null } | { kind: "donor"; name: string };
     note: string;
     lines: { itemId: number; poLineId: number | null; qty: number; rate: number | null; lotNo?: string | null; expiryDate?: string | null }[];
   },

@@ -11,7 +11,8 @@ export type DomainEvent =
       type: "procurement.goods_received";
       date: string;
       ref: string;
-      from: { kind: "vendor"; supplierId: number; name: string } | { kind: "donor"; name: string };
+      /** paid: settled on the spot (cash / online); absent or null = on credit, owed to the vendor */
+      from: { kind: "vendor"; supplierId: number; name: string; paid?: "cash" | "online" | null } | { kind: "donor"; name: string };
       value: StockValue;
     }
   | { type: "inventory.materials_out"; date: string; ref: string; reason: "production" | "issue" | "sale" | "expiry" | "count"; value: StockValue }

@@ -35,7 +35,7 @@ describe("main menu by plan", () => {
       ["navHome", ["/bills"]],
       ["navGroupSales", ["/bills?tab=bills", "/bills?tab=customers", "/bills?tab=resellers"]],
       ["navGroupStock", ["/inventory"]],
-      ["navGroupPurchases", ["/purchases?tab=receipts", "/purchases?tab=vendors"]],
+      ["navGroupPurchases", ["/purchases?tab=receipts", "/spent", "/purchases?tab=vendors"]],
       ["navReports", ["/reports"]],
       ["navMessages", ["/messages"]],
       ["navGroupSetup", ["/masters/finished-goods", "/masters/prices", "/users?tab=users", "/settings"]],

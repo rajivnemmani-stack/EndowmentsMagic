@@ -44,6 +44,22 @@ export async function onEvent(tx: Tx, ctx: EventContext, e: DomainEvent): Promis
         },
         AUTO,
       );
+      // paid on the spot: the vendor is settled at once, out of cash in hand or the bank
+      if (e.from.kind === "vendor" && e.from.paid)
+        await post(
+          tx,
+          ctx,
+          {
+            type: "payment",
+            date: e.date,
+            narration: `Paid ${e.from.paid === "cash" ? "in cash" : "online"} for ${e.ref} to ${e.from.name}`,
+            source: "grn_paid",
+            sourceRef: e.ref,
+            partyName: e.from.name,
+            lines: [{ key: "creditors", debit: total, supplierId: e.from.supplierId }, { key: e.from.paid === "cash" ? "cash_counter" : "bank", credit: total }],
+          },
+          AUTO,
+        );
       return;
     }
     case "inventory.materials_out": {

@@ -32,7 +32,7 @@ export function InventoryScreen() {
   );
 }
 
-type Dialog = { kind: "receive" | "produce" | "issue"; itemType: ItemType; itemId?: number } | null;
+type Dialog = { kind: "receive" | "produce" | "issue" | "opening"; itemType: ItemType; itemId?: number } | null;
 
 /** Fills a sentence that has one non-text part (a bold word): the part goes where the slot is. */
 const SLOT = "\u0001";
@@ -114,8 +114,8 @@ function Inventory() {
             <button type="button" onClick={() => setDialog({ kind: "issue", itemType: tab })} className="rounded border border-neutral-300 bg-white px-4 py-2 text-sm font-semibold" data-testid="btn-issue">
               − {trade ? tr("Damaged / given free") : tab === "finished_good" ? tr("Sold / given out") : tr("Issue / use")}
             </button>
-            {tab === "finished_good" && (
-              <button type="button" onClick={() => setDialog({ kind: "receive", itemType: tab })} className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-600" title={tr("Stock that already existed when you started using the app")}>
+            {tab === "finished_good" && (!trade || can("accounts.post")) && (
+              <button type="button" onClick={() => setDialog({ kind: trade ? "opening" : "receive", itemType: tab })} className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-600" title={tr("Stock that already existed when you started using the app")} data-testid="btn-opening">
                 {tr("Opening stock")}
               </button>
             )}
@@ -149,6 +149,7 @@ function Inventory() {
         <div role="status" className="fixed bottom-14 left-1/2 z-50 -translate-x-1/2 rounded-md bg-neutral-900 px-4 py-2 text-sm text-white shadow-lg">{toast}</div>
       )}
       {data && dialog?.kind === "receive" && <ReceiveDialog data={data} itemType={dialog.itemType} onClose={() => setDialog(null)} onDone={done} />}
+      {data && dialog?.kind === "opening" && <OpeningStockDialog data={data} stock={stock.finished_good ?? []} onClose={() => setDialog(null)} onDone={done} />}
       {data && dialog?.kind === "produce" && <ProduceDialog data={data} onClose={() => setDialog(null)} onDone={done} />}
       {data && dialog?.kind === "issue" && <IssueDialog data={data} itemType={dialog.itemType} stock={stock[dialog.itemType] ?? []} onClose={() => setDialog(null)} onDone={done} />}
       {data && lotsFor !== null && <LotsDrawer itemId={lotsFor} data={data} onClose={() => setLotsFor(null)} onChanged={refresh} />}
@@ -281,13 +282,13 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose: () 
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/40 p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal aria-label={title} className={`mt-8 w-full ${wide ? "max-w-2xl" : "max-w-lg"} rounded-xl bg-white shadow-2xl`}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/40 p-2 sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal aria-label={title} className={`mt-2 w-full sm:mt-8 ${wide ? "max-w-2xl" : "max-w-lg"} rounded-xl bg-white shadow-2xl`}>
         <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button type="button" onClick={onClose} aria-label={tr("Close")} className="text-2xl leading-none text-neutral-400">×</button>
         </div>
-        <div className="p-5">{children}</div>
+        <div className="p-4 sm:p-5">{children}</div>
       </div>
     </div>
   );
@@ -390,6 +391,88 @@ function ReceiveDialog({ data, itemType, onClose, onDone }: { data: Masters; ite
         <input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} className={field} placeholder={tr("Note (supplier, bill no.) — optional")} />
         {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
         <button type="submit" disabled={busy || !f.itemId || !(Number(f.qty) > 0)} className={big}>{tr("Add to stock")}</button>
+      </form>
+    </Modal>
+  );
+}
+
+/**
+ * A trader's opening stock: every product on one sheet, how much he had on a day and what one unit
+ * cost him. Only the rows filled in are saved. The cost is what makes profit right later.
+ */
+function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; stock: StockRowDTO[]; onClose: () => void; onDone: (t: string) => Promise<void> }) {
+  const { tr, lang, unitLabel } = useI18n();
+  const today = todayIST();
+  const products = data.items.filter((i) => i.itemType === "finished_good" && i.active);
+  const [date, setDate] = useState(today);
+  const [rows, setRows] = useState<Record<number, { qty: string; cost: string }>>(() =>
+    Object.fromEntries(products.map((p) => [p.id, { qty: "", cost: p.purchasePrice != null ? String(p.purchasePrice) : "" }])),
+  );
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const filled = products.filter((p) => Number(rows[p.id]?.qty) > 0);
+  const missingCost = filled.filter((p) => rows[p.id].cost.trim() === "");
+  const value = filled.reduce((s, p) => s + Number(rows[p.id].qty) * Number(rows[p.id].cost || 0), 0);
+  const inStock = (id: number) => stock.find((r) => r.itemId === id)?.onHand ?? 0;
+  const set = (id: number, k: "qty" | "cost", v: string) => setRows({ ...rows, [id]: { ...rows[id], [k]: v.replace(/[^0-9.]/g, "") } });
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!filled.length) return setErr(tr("Enter the stock of at least one product"));
+    if (missingCost.length) return setErr(tr("Enter what one {unit} of {name} cost you", { unit: unitLabel(missingCost[0].unit), name: itemNames(missingCost[0], lang).primary }));
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await send<{ products: number; value: number }>(
+        "/api/inventory/opening",
+        "POST",
+        { date, lines: filled.map((p) => ({ itemId: p.id, qty: Number(rows[p.id].qty), unitCost: Number(rows[p.id].cost) })) },
+        `Opening stock of ${filled.length} products`,
+      );
+      const n = r?.products ?? filled.length;
+      const amount = `₹${formatNumber(r?.value ?? value)}`;
+      await onDone(n === 1 ? tr("✓ Opening stock added: 1 product, worth {amount} at cost.", { amount }) : tr("✓ Opening stock added: {n} products, worth {amount} at cost.", { n, amount }));
+    } catch (x) {
+      setErr(x instanceof QueuedOffline ? tr(x.message) : tr(errorText(x)));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={tr("Opening stock")} onClose={onClose} wide>
+      <form onSubmit={submit} className="space-y-4" data-testid="opening-form">
+        <p className="text-sm text-neutral-600">{tr("The stock you already had before using the app, and what one unit cost you. Bills on or after this date can sell it, and profit counts its cost. Leave a product empty to skip it.")}</p>
+        <label className="block text-sm"><span className="mb-1 block font-medium">{tr("Stock you had on")}</span>
+          <input type="date" required max={today} value={date} onChange={(e) => setDate(e.target.value)} className={`${field} sm:w-56`} name="date" />
+          <span className="mt-1 block text-xs text-neutral-500">{tr("To enter older bills, pick a day on or before the first of them.")}</span>
+        </label>
+        <div className="overflow-hidden rounded-lg border border-neutral-200">
+          <div className="hidden grid-cols-[1fr_8rem_7rem] gap-2 bg-neutral-50 px-3 py-2 text-xs font-semibold text-neutral-600 sm:grid">
+            <span>{tr("Product")}</span><span className="text-right">{tr("How much")}</span><span className="text-right">{tr("Cost of one (₹)")}</span>
+          </div>
+          <ul className="divide-y divide-neutral-100">
+            {products.map((p) => (
+              <li key={p.id} className="grid grid-cols-2 items-center gap-x-2 gap-y-1.5 px-3 py-2.5 sm:grid-cols-[1fr_8rem_7rem]" data-testid={`opening-row-${p.name}`}>
+                <span className="col-span-2 min-w-0 sm:col-span-1">
+                  <span className="block text-sm font-medium">{itemNames(p, lang).primary}</span>
+                  <span className="block text-xs text-neutral-500">{tr("in stock now: {qty} {unit}", { qty: formatNumber(inStock(p.id)), unit: unitLabel(p.unit) })}</span>
+                </span>
+                <label className="flex items-center gap-1">
+                  <span className="sr-only sm:hidden">{tr("How much")}</span>
+                  <input inputMode="decimal" value={rows[p.id].qty} onChange={(e) => set(p.id, "qty", e.target.value)} placeholder={tr("How much")} className="w-full min-w-0 rounded-md border border-neutral-300 px-2 py-1.5 text-right tabular-nums placeholder:text-xs sm:placeholder:text-transparent" aria-label={tr("How much {name}", { name: p.name })} name={`qty-${p.id}`} />
+                  <span className="w-9 shrink-0 text-xs text-neutral-500">{unitLabel(p.unit)}</span>
+                </label>
+                <input inputMode="decimal" value={rows[p.id].cost} onChange={(e) => set(p.id, "cost", e.target.value)} placeholder={tr("Cost of one (₹)")}
+                  className={`w-full min-w-0 rounded-md border px-2 py-1.5 text-right tabular-nums placeholder:text-xs sm:placeholder:text-transparent ${Number(rows[p.id].qty) > 0 && rows[p.id].cost.trim() === "" ? "border-red-400" : "border-neutral-300"}`} aria-label={tr("Cost of one {name}", { name: p.name })} name={`cost-${p.id}`} />
+              </li>
+            ))}
+          </ul>
+        </div>
+        {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+        <button type="submit" disabled={busy || !filled.length} className={big} data-testid="opening-save">
+          {!filled.length ? tr("Add to stock") : missingCost.length ? (filled.length === 1 ? tr("Add stock of 1 product") : tr("Add stock of {n} products", { n: filled.length })) : filled.length === 1 ? tr("Add stock of 1 product (worth {amount})", { amount: `₹${formatNumber(value)}` }) : tr("Add stock of {n} products (worth {amount})", { n: filled.length, amount: `₹${formatNumber(value)}` })}
+        </button>
       </form>
     </Modal>
   );

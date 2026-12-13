@@ -138,6 +138,46 @@ export async function trackReceivable(
   return { id: row.id, docNo };
 }
 
+/** An old balance (entered as owed before the app), not a bill. */
+export const isOldBalance = (d: { docNo: string; billNo: string | null }) => d.billNo === null && d.docNo.startsWith("OB-");
+
+export const OldBalanceInput = z.object({
+  /** the day it was owed by (usually the last order before the app) */
+  asOn: day,
+  amount,
+  note: optionalText(200),
+});
+
+/**
+ * What a customer already owed before the business used the app ("old 320"): owed from that day,
+ * paid off first (it is the oldest), and reminded like any bill. It was earned before, so it is
+ * not a sale now:  Dr customer  Cr Opening balance difference. Undone by cancelling the due.
+ */
+export async function recordOldBalance(tx: Tx, me: Actor, clientId: number, input: z.infer<typeof OldBalanceInput>): Promise<{ id: number; docNo: string }> {
+  assertNotFuture(input.asOn);
+  const p = await party(tx, me.orgId, "receive", clientId);
+  if (!p.active) throw new ApiError(422, "inactive_party", `${p.name} is not active`);
+  const amt = r2(input.amount);
+  const docNo = await nextDocNo(tx, me.orgId, "OB", input.asOn);
+  const description = input.note ? `Old balance: ${input.note}` : "Old balance";
+  const voucherId = (
+    await post(tx, me, {
+      type: "journal",
+      date: input.asOn,
+      narration: `${description}, owed by ${p.name} before the app`,
+      source: "due",
+      sourceRef: docNo,
+      partyName: p.name,
+      lines: [{ key: "debtors", debit: amt, clientId: p.id }, { key: "opening_diff", credit: amt }],
+    })
+  ).id;
+  const [row] = await tx
+    .insert(dues)
+    .values({ orgId: me.orgId, direction: "receive", docNo, clientId: p.id, billNo: null, description, billDate: input.asOn, dueDate: input.asOn, amount: String(amt), accountId: null, voucherId, createdBy: me.username, updatedBy: me.username })
+    .returning({ id: dues.id });
+  return { id: row.id, docNo };
+}
+
 /** The due of a customer bill (by the bill's number). */
 export async function dueForBill(db: Executor, orgId: number, billNo: string): Promise<{ id: number; status: DueStatus; paid: number } | null> {
   const [d] = await db.select().from(dues).where(and(eq(dues.orgId, orgId), eq(dues.sourceRef, billNo)));
@@ -202,7 +242,7 @@ export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<type
     const part = Math.min(left, r2(Number(d!.amount) - Number(d!.paid)));
     if (part <= 0) continue;
     await settleDue(tx, me, d!.id, { paidOn: input.paidOn, amount: part, cashAccountId: input.cashAccountId, instrumentRef: input.instrumentRef });
-    applied.push({ dueId: d!.id, docNo: d!.billNo ?? d!.docNo, amount: part });
+    applied.push({ dueId: d!.id, docNo: isOldBalance(d!) ? "Old balance" : (d!.billNo ?? d!.docNo), amount: part });
     left = r2(left - part);
   }
   return { applied };

@@ -6,7 +6,7 @@ import { publish } from "@/modules/events";
 import type { Actor } from "@/modules/identity";
 import { putBack, stockOut } from "@/modules/inventory";
 import { clientsById } from "@/modules/parties";
-import { cancelDue, dueForBill, listDues, trackReceivable } from "@/modules/payments";
+import { cancelDue, dueForBill, isOldBalance, listDues, trackReceivable } from "@/modules/payments";
 import { ApiError, assertNotFuture, day, type Executor, getDb, nextDocNo, optionalText, stockQty, type Tx } from "@/modules/platform";
 import { addDays, q3, r2, todayIST } from "@/modules/platform/client";
 import { pricesFor } from "@/modules/pricing";
@@ -86,7 +86,7 @@ export async function createBill(tx: Tx, me: Actor, input: z.infer<typeof BillIn
     date: input.billDate,
     doc: docNo,
     note: `Bill to ${client.name}`,
-    shortageHint: "Record the goods received first (Purchases), then make the bill.",
+    shortageHint: `Add it first: Stock → Opening stock (what you already had, dated on or before ${input.billDate}), or Purchases → Stock bought.`,
     reason: "sale",
   });
   await publish(tx, me, { type: "billing.bill_posted", date: input.billDate, ref: docNo, clientId: client.id, clientName: client.name, amount: total });
@@ -196,7 +196,7 @@ export async function customerStatement(orgId: number, clientId: number): Promis
     billed: r2(dues.reduce((s, d) => s + d.amount, 0)),
     received: r2(dues.reduce((s, d) => s + d.paid, 0)),
     balance: r2(open.reduce((s, d) => s + d.balance, 0)),
-    open: open.map((d) => ({ dueId: d.id, billNo: d.billNo ?? d.docNo, billDate: d.billDate, dueDate: d.dueDate, amount: d.amount, paid: d.paid, balance: d.balance, promisedOn: d.promisedOn, description: d.description })),
-    payments: dues.flatMap((d) => d.payments.map((p) => ({ paidOn: p.paidOn, amount: p.amount, billNo: d.billNo ?? d.docNo, voucherNo: p.voucherNo }))).sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1)),
+    open: open.map((d) => ({ dueId: d.id, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), billDate: d.billDate, dueDate: d.dueDate, amount: d.amount, paid: d.paid, balance: d.balance, promisedOn: d.promisedOn, description: d.description })),
+    payments: dues.flatMap((d) => d.payments.map((p) => ({ paidOn: p.paidOn, amount: p.amount, billNo: isOldBalance(d) ? "Old balance" : (d.billNo ?? d.docNo), voucherNo: p.voucherNo }))).sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1)),
   };
 }

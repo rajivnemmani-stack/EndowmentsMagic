@@ -15,6 +15,8 @@ export type DomainEvent =
       from: { kind: "vendor"; supplierId: number; name: string; paid?: "cash" | "online" | null } | { kind: "donor"; name: string };
       value: StockValue;
     }
+  /** stock that was already there when the business started using the app, at what it cost */
+  | { type: "inventory.opening_stock"; date: string; ref: string; value: StockValue }
   | { type: "inventory.materials_out"; date: string; ref: string; reason: "production" | "issue" | "sale" | "expiry" | "count"; value: StockValue }
   /** goods sold to a customer on credit: the customer owes `amount` */
   | { type: "billing.bill_posted"; date: string; ref: string; clientId: number; clientName: string; amount: number }

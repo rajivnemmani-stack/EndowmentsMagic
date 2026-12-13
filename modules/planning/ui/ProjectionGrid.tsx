@@ -23,7 +23,14 @@ const SOURCE_BADGE: Record<LineDTO["source"], string | null> = { manual: null, f
 export function ProjectionGrid({ items, itemsById, lines, readOnly, onAdd, onUpdate, onConfirm, onDelete, focusItem }: Props) {
   const { t, tr, lang, unitLabel } = useI18n();
   const comboRef = useRef<ItemComboboxHandle>(null);
-  const [newItem, setNewItem] = useState<ItemDTO | null>(null);
+  const [newItem, setNewItemState] = useState<ItemDTO | null>(null);
+  // the item just picked, readable at once: the quantity typed right after picking it must follow its
+  // unit (no decimals for pieces) even before React has re-rendered with the new item
+  const pickedRef = useRef<ItemDTO | null>(null);
+  const setNewItem = (it: ItemDTO | null) => {
+    pickedRef.current = it;
+    setNewItemState(it);
+  };
   const [newQty, setNewQty] = useState("");
   const [entryError, setEntryError] = useState<string | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
@@ -41,6 +48,7 @@ export function ProjectionGrid({ items, itemsById, lines, readOnly, onAdd, onUpd
   }, [focusItem]);
 
   function submitEntry() {
+    const newItem = pickedRef.current;
     if (!newItem) {
       setEntryError(t("pickItem"));
       comboRef.current?.focus();
@@ -111,7 +119,7 @@ export function ProjectionGrid({ items, itemsById, lines, readOnly, onAdd, onUpd
                   placeholder="0"
                   value={newQty}
                   onChange={(e) => {
-                    setNewQty(sanitizeQtyInput(e.target.value, newItem?.allowDecimal ?? true));
+                    setNewQty(sanitizeQtyInput(e.target.value, pickedRef.current?.allowDecimal ?? true));
                     setEntryError(null);
                   }}
                   onKeyDown={(e) => {

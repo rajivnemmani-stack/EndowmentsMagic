@@ -41,7 +41,7 @@ export interface CustomerStatementDTO {
   received: number;
   balance: number;
   /** oldest first */
-  open: { dueId: number; billNo: string; billDate: string; dueDate: string; amount: number; paid: number; balance: number; promisedOn: string | null; description: string }[];
+  open: { dueId: number; billNo: string; /** what they owed before the app, not a bill */ old: boolean; billDate: string; dueDate: string; amount: number; paid: number; balance: number; promisedOn: string | null; description: string }[];
   payments: { paidOn: string; amount: number; billNo: string; voucherNo: string }[];
 }
 

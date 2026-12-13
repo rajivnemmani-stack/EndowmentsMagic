@@ -54,8 +54,8 @@ export function PromiseForm({ clientId, open, only, current, onDone }: { clientI
               {open.map((o) => (
                 <li key={o.dueId}>
                   <label className="flex cursor-pointer items-center gap-3 px-3 py-2">
-                    <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.includes(o.dueId)} onChange={(e) => setPicked(e.target.checked ? [...picked, o.dueId] : picked.filter((x) => x !== o.dueId))} aria-label={o.billNo} />
-                    <span className="min-w-0 flex-1 text-sm">{o.billNo} · {formatDayShort(o.billDate, locale)}</span>
+                    <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.includes(o.dueId)} onChange={(e) => setPicked(e.target.checked ? [...picked, o.dueId] : picked.filter((x) => x !== o.dueId))} aria-label={o.old ? tr("Old balance") : o.billNo} />
+                    <span className="min-w-0 flex-1 text-sm">{o.old ? tr("Old balance") : o.billNo} · {formatDayShort(o.billDate, locale)}</span>
                     <span className="shrink-0 text-sm tabular-nums">{rs(o.balance)}</span>
                   </label>
                 </li>

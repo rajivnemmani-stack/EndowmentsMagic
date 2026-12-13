@@ -219,6 +219,36 @@ export async function hasFractionalStock(db: Executor, orgId: number, itemIds: n
 
 // ---------------- operations (Inventory screen) ----------------
 
+export const OpeningStockInput = z.object({
+  /** the day the business had this stock (sales from before it can't use it) */
+  date: day,
+  lines: z
+    .array(z.object({ itemId: z.number().int().positive(), qty, unitCost: z.number().min(0, "Cost can't be negative").max(10_000_000) }))
+    .min(1, "Enter the stock of at least one product")
+    .max(500),
+});
+
+/**
+ * Stock a business already had when it started using the app, product by product, at what it
+ * cost: sales from it then carry that cost, so profit is right. It goes into the books against the
+ * opening balance (it was neither bought now nor owed to anyone).
+ */
+export async function addOpeningStock(tx: Tx, me: Actor, input: z.infer<typeof OpeningStockInput>): Promise<{ docNo: string; products: number; value: number }> {
+  const ids = input.lines.map((l) => l.itemId);
+  if (new Set(ids).size !== ids.length) throw new ApiError(422, "duplicate", "A product appears twice");
+  const types = new Map((await itemFacts(tx, me.orgId, { ids })).map((f) => [f.id, f.type]));
+  if (types.size !== ids.length) throw new ApiError(404, "not_found", "Product not found");
+  const doc = await nextDocNo(tx, me.orgId, "OPN", input.date);
+  const value: StockValue = { raw: 0, packing: 0, goods: 0 };
+  for (const l of input.lines) {
+    await stockIn(tx, me, { itemId: l.itemId, qty: l.qty, date: input.date, doc, note: "Opening stock", unitCost: l.unitCost });
+    const key = { raw_material: "raw", packing_material: "packing", finished_good: "goods" }[types.get(l.itemId)!] as keyof StockValue;
+    value[key] = r2(value[key] + l.qty * l.unitCost);
+  }
+  await publish(tx, me, { type: "inventory.opening_stock", date: input.date, ref: doc, value });
+  return { docNo: doc, products: input.lines.length, value: r2(value.raw + value.packing + value.goods) };
+}
+
 /** Stock in from the Inventory screen (opening stock, quick receipt). */
 export async function receive(tx: Tx, me: Actor, input: z.infer<typeof ReceiveInput>): Promise<{ docNo: string; lotNo: string }> {
   const doc = await nextDocNo(tx, me.orgId, "RCV", input.receivedOn);

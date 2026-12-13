@@ -9,6 +9,7 @@ import type { CustomerStatementDTO } from "../types";
 import type { Nav } from "./BillsScreen";
 import { billLateness, type CreditScore, type Lateness } from "@/modules/payments/client";
 import { box, field, Field, GradeBadge, gradeLine, gradeRank, LATENESS, Loading, matches, moneyBtn, Notice, type Note, Pill, primaryBtn, rs, SearchBox, secondaryBtn, Sheet, type Setup, useFailure } from "./kit";
+import { OldBalanceForm } from "./OldBalanceForm";
 import { PromiseForm } from "./PromiseForm";
 import { ReceiveMoney } from "./ReceiveMoney";
 
@@ -108,7 +109,7 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
   const { tr, locale } = useI18n();
   const { can } = useSession();
   const { data, error, reload } = useJson<{ statement: CustomerStatementDTO }>(`/api/bills/customers/${id}?r=${nav.rev}`);
-  const [mode, setMode] = useState<"money" | "promise" | "edit" | null>(null);
+  const [mode, setMode] = useState<"money" | "promise" | "edit" | "old" | null>(null);
   const [note, setNote] = useState<Note>(null);
   const row = setup.customers.find((c) => c.id === id);
   const st = data?.statement;
@@ -157,8 +158,10 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
               <button type="button" onClick={() => whatsappText(reminderMessage(st.client.name, st.open), st.client.phone ?? undefined)} className={secondaryBtn}>{tr("WhatsApp reminder")}</button>
             )}
             <button type="button" onClick={() => setMode("edit")} className={secondaryBtn} data-testid="customer-edit">{tr("Change details")}</button>
+            {can("payments.edit") && <button type="button" onClick={() => { setNote(null); setMode(mode === "old" ? null : "old"); }} className={secondaryBtn} data-testid="customer-old">+ {tr("Old balance")}</button>}
           </div>
 
+          {mode === "old" && <OldBalanceForm clientId={id} name={st.client.name} onCancel={() => setMode(null)} onDone={async (text) => { setMode(null); setNote({ ok: true, text }); await reload(); nav.refresh(); }} />}
           {mode === "promise" && <PromiseForm clientId={id} open={st.open} current={promised} onDone={async (text) => { setMode(null); setNote({ ok: true, text }); await reload(); nav.refresh(); }} />}
           <Notice note={note} />
 
@@ -170,7 +173,11 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
               <ul className="divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200" data-testid="customer-open">
                 {st.open.map((o) => (
                   <li key={o.dueId}>
-                    <OpenBillRow o={o} onOpen={(billNo) => void openBill(billNo)} />
+                    {o.old ? (
+                      <OldBalanceRow o={o} canUndo={can("payments.edit")} onUndone={async (text) => { setNote({ ok: true, text }); await reload(); nav.refresh(); }} onFail={setNote} />
+                    ) : (
+                      <OpenBillRow o={o} onOpen={(billNo) => void openBill(billNo)} />
+                    )}
                   </li>
                 ))}
               </ul>
@@ -198,6 +205,43 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
     </Sheet>
   );
 
+}
+
+/** An old balance in the unpaid list: no bill to open; undo while nothing was paid against it. */
+function OldBalanceRow({ o, canUndo, onUndone, onFail }: { o: CustomerStatementDTO["open"][number]; canUndo: boolean; onUndone: (text: string) => Promise<void>; onFail: (n: Note) => void }) {
+  const { tr, locale } = useI18n();
+  const fail = useFailure();
+  const [busy, setBusy] = useState(false);
+  const extra = o.description.startsWith("Old balance: ") ? o.description.slice("Old balance: ".length) : null;
+  async function undo() {
+    if (!window.confirm(tr("Remove this old balance of {amount}? Use this only if it was entered by mistake.", { amount: rs(o.amount) }))) return;
+    setBusy(true);
+    try {
+      await send(`/api/payments/${o.dueId}/cancel`, "POST", { reason: "Entered by mistake" }, `Remove old balance ${o.billNo}`);
+      await onUndone(tr("Old balance of {amount} removed.", { amount: rs(o.amount) }));
+    } catch (x) {
+      onFail(fail(x));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="flex w-full items-center gap-3 px-3 py-2.5" data-testid="open-old">
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium">{tr("Old balance")} · {formatDayShort(o.billDate, locale)}</span>
+        <span className="block truncate text-xs text-neutral-500">
+          {o.paid > 0 ? tr("{amount} of {total} paid", { amount: rs(o.paid), total: rs(o.amount) }) : tr("from before the app")}
+          {extra && <> · {extra}</>}
+        </span>
+      </span>
+      <span className="shrink-0 text-right">
+        <span className="block font-semibold tabular-nums">{rs(o.balance)}</span>
+        {canUndo && o.paid === 0 && (
+          <button type="button" disabled={busy} onClick={() => void undo()} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="old-undo">{tr("Undo")}</button>
+        )}
+      </span>
+    </div>
+  );
 }
 
 function OpenBillRow({ o, onOpen }: { o: CustomerStatementDTO["open"][number]; onOpen: (billNo: string) => void }) {

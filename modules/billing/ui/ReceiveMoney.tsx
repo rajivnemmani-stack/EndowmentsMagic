@@ -131,9 +131,9 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
                 return (
                   <li key={o.dueId}>
                     <label className={`flex items-center gap-3 px-3 py-2.5 ${choose ? "cursor-pointer hover:bg-neutral-50" : ""}`}>
-                      {choose && <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.includes(o.dueId)} onChange={(e) => setPicked(e.target.checked ? [...picked, o.dueId] : picked.filter((x) => x !== o.dueId))} aria-label={o.billNo} />}
+                      {choose && <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.includes(o.dueId)} onChange={(e) => setPicked(e.target.checked ? [...picked, o.dueId] : picked.filter((x) => x !== o.dueId))} aria-label={o.old ? tr("Old balance") : o.billNo} />}
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-medium">{o.billNo}</span>
+                        <span className="block text-sm font-medium">{o.old ? tr("Old balance") : o.billNo}</span>
                         <span className="block text-xs text-neutral-500">{formatDayShort(o.billDate, locale)} · {tr("balance {amount}", { amount: rs(o.balance) })}</span>
                       </span>
                       {part > 0 && <span className="shrink-0 text-sm font-semibold tabular-nums text-emerald-800">+{rs(part)}</span>}

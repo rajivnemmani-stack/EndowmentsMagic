@@ -62,6 +62,13 @@ export async function onEvent(tx: Tx, ctx: EventContext, e: DomainEvent): Promis
         );
       return;
     }
+    case "inventory.opening_stock": {
+      // already owned before the app: stock up, against the opening balance (not a purchase, not owed)
+      const total = e.value.raw + e.value.packing + e.value.goods;
+      if (total <= 0) return;
+      await post(tx, ctx, { type: "journal", date: e.date, narration: `Opening stock (${e.ref}), at cost`, source: "stock", sourceRef: e.ref, lines: [...stockLines(e.value, "debit"), { key: "opening_diff", credit: total }] }, AUTO);
+      return;
+    }
     case "inventory.materials_out": {
       const total = e.value.raw + e.value.packing + e.value.goods;
       if (Math.abs(total) < 0.01) return;

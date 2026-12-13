@@ -20,7 +20,7 @@ if (!dir || !existsSync(dir)) {
 }
 
 const items: ItemDTO[] = DEMO_ITEMS.map((it, i) => ({
-  id: i + 1, code: null, name: it.name, nameLocal: it.nameLocal, categoryId: null, unitId: 0,
+  id: i + 1, code: null, name: it.name, nameLocal: it.nameLocal, baseName: it.name, size: null, sizeUnit: null, categoryId: null, unitId: 0,
   unit: it.unit, allowDecimal: it.unit !== "pcs", active: true, sortOrder: i,
   itemType: "finished_good" as const, shelfLifeDays: null, storageId: null, salePrice: null, purchasePrice: null, preferredSupplierId: null, updatedBy: "system", updatedAt: "2026-04-01T00:00:00.000Z",
 }));

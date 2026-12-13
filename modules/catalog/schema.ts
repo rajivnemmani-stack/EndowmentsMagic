@@ -85,8 +85,14 @@ export const items = pgTable(
     itemType: itemTypeEnum("item_type").notNull().default("finished_good"),
     /** optional SKU / item code (unique across all item types) */
     code: varchar("code", { length: 32 }),
+    /** what everything shows: the product and its size, "Rose water 500 ml" */
     name: text("name").notNull(),
     nameLocal: text("name_local"),
+    /** the product a size belongs to, "Rose water" (sizes of one product share it); null = the name */
+    baseName: text("base_name"),
+    /** pack size, 500 with size_unit "ml"; null = one size, nothing to tell apart */
+    size: numeric("size", { precision: 10, scale: 3 }),
+    sizeUnit: varchar("size_unit", { length: 4 }),
     categoryId: integer("category_id").references(() => itemCategories.id),
     unitId: integer("unit_id")
       .notNull()
@@ -113,6 +119,7 @@ export const items = pgTable(
     // "Sugar" can exist as a raw material and, say, a packed finished good
     uniqueIndex("items_org_type_name_uq").on(t.orgId, t.itemType, t.name),
     uniqueIndex("items_org_code_uq").on(t.orgId, t.code),
+    check("items_size_whole", sql`(${t.size} IS NULL) = (${t.sizeUnit} IS NULL) AND (${t.size} IS NULL OR ${t.size} > 0) AND (${t.sizeUnit} IS NULL OR ${t.sizeUnit} IN ('ml', 'l', 'g', 'kg'))`),
     check("items_shelf_life_range", sql`${t.shelfLifeDays} IS NULL OR (${t.shelfLifeDays} >= 0 AND ${t.shelfLifeDays} <= 3650)`),
   ],
 );

@@ -1,4 +1,5 @@
 import type { Audit } from "@/modules/platform/client";
+import type { SizeUnit } from "./size";
 
 export type ItemType = "finished_good" | "raw_material" | "packing_material";
 
@@ -32,8 +33,14 @@ export interface ItemDTO extends Audit {
   id: number;
   itemType: ItemType;
   code: string | null;
+  /** with the size, "Rose water 500 ml" */
   name: string;
   nameLocal: string | null;
+  /** the product, "Rose water"; sizes of one product share it (the name when it has no size) */
+  baseName: string;
+  /** pack size, 500 ml; null = one size */
+  size: number | null;
+  sizeUnit: SizeUnit | null;
   categoryId: number | null;
   unitId: number;
   /** unit code, e.g. "pcs" (denormalised for grids/forms) */

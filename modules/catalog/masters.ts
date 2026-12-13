@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ApiError, type Executor, getDb, getOrg, optionalText, requiredText, type Who } from "@/modules/platform";
 import { usedItemIds, type FractionalQuantityCheck } from "./usage";
@@ -7,6 +7,7 @@ import { itemCategories, items, storageLocations, units } from "./schema";
 import { listSuppliers, partyFact } from "@/modules/parties";
 import { listItems, listUnits } from "./queries";
 import type { CategoryDTO, ItemDTO, StorageDTO, UnitDTO } from "./types";
+import { SIZE_UNITS, sizedName } from "./size";
 import type { OrgDTO } from "@/modules/platform/client";
 import type { SupplierDTO } from "@/modules/parties/client";
 
@@ -41,11 +42,21 @@ export const ItemInput = z.object({
   /** materials: usual purchase price per unit (₹) and supplier */
   purchasePrice: z.number().min(0).max(10_000_000).nullable().default(null),
   preferredSupplierId: z.number().int().positive().nullable().default(null),
-});
+  /** pack size of this item (500 ml); `name` is then the product ("Rose water") */
+  size: z.number().min(0.001, "Size: more than 0").max(100_000).refine((n) => Math.abs(n * 1000 - Math.round(n * 1000)) < 1e-6, "Size: at most 3 decimals").nullable().default(null),
+  sizeUnit: z.enum(SIZE_UNITS).nullable().default(null),
+}).refine((i) => (i.size === null) === (i.sizeUnit === null), { message: "Size: enter how much and pick ml, L, g or kg", path: ["size"] });
 
-/** numeric columns are strings in the driver */
+const saysSize = (text: string, size: number | null) => size !== null && new RegExp(`(^|[^0-9.])${String(size).replace(".", "\\.")}([^0-9.]|$)`).test(text);
+
+/** numeric columns are strings in the driver; a size is part of the name everything shows */
 const toRow = (i: z.infer<typeof ItemInput>) => ({
   ...i,
+  name: sizedName(i.name, i.size, i.sizeUnit),
+  // a local name that already says its size ("రోజ్ వాటర్ 500 మి.లీ") keeps its own words
+  nameLocal: i.nameLocal ? (saysSize(i.nameLocal, i.size) ? i.nameLocal.trim() : sizedName(i.nameLocal, i.size, i.sizeUnit)) : null,
+  baseName: i.size === null ? null : i.name.trim(),
+  size: i.size === null ? null : String(i.size),
   purchasePrice: i.purchasePrice === null ? null : String(i.purchasePrice),
 });
 
@@ -157,6 +168,79 @@ export async function updateItem(me: Who, id: number, input: z.infer<typeof Item
     unique(e, "An item with this name or code");
   }
   return (await listItems(org.id, { includeInactive: true, type: "all" })).find((i) => i.id === id)!;
+}
+
+/** A product with all its sizes, saved together: every size or none (`id` null = a new size). */
+export const ProductInput = z.object({
+  sizes: z.array(z.object({ id: z.number().int().positive().nullable(), item: ItemInput })).min(1, "Add at least one size").max(30),
+});
+
+/**
+ * Save a product's sizes in one go. Each size is its own item (own stock and price), so this is
+ * the item create/update rules for each, then all the writes in one transaction: a clash on the
+ * last size leaves the first ones as they were, and a retry starts clean.
+ */
+export async function saveProduct(me: Who, input: z.infer<typeof ProductInput>, fractional: FractionalQuantityCheck[]): Promise<ItemDTO[]> {
+  const db = await getDb();
+  const org = await getOrg(me.orgId);
+  // reads and checks first, outside the transaction
+  for (const s of input.sizes) {
+    if (s.item.itemType !== "finished_good") throw new ApiError(422, "bad_type", "Only products come in sizes");
+    await assertRefs(org.id, s.item.unitId, s.item.categoryId, s.item.storageId, s.item.preferredSupplierId);
+  }
+  const ids = input.sizes.flatMap((s) => (s.id === null ? [] : [s.id]));
+  if (new Set(ids).size !== ids.length) throw new ApiError(422, "duplicate", "A size is there twice");
+  const existing = ids.length ? await db.select().from(items).where(and(eq(items.orgId, org.id), inArray(items.id, ids))) : [];
+  if (existing.length !== ids.length) throw new ApiError(404, "not_found", "Item not found");
+  // a material is not a size of a product (its stock, recipes and purchases are a material's)
+  if (existing.some((e) => e.itemType !== "finished_good")) throw new ApiError(409, "in_use", "Only products come in sizes");
+  const rows = input.sizes.map((s) => ({ id: s.id, row: toRow(s.item), input: s.item }));
+  const names = new Set<string>();
+  for (const r of rows) {
+    if (names.has(r.row.name)) throw new ApiError(422, "duplicate", `${r.row.name} is there twice`);
+    names.add(r.row.name);
+  }
+  for (const r of rows) {
+    const old = existing.find((e) => e.id === r.id);
+    if (old && old.unitId !== r.input.unitId) {
+      const [u] = await db.select().from(units).where(eq(units.id, r.input.unitId));
+      if (!u.allowDecimal && (await anyFractional(db, org.id, [old.id], fractional)))
+        throw new ApiError(409, "unit_in_use", `${old.name} has decimal quantities recorded; pick a unit that allows decimals`);
+    }
+  }
+  let next =
+    (
+      await db
+        .select({ m: sql<number>`coalesce(max(${items.sortOrder}), -1)` })
+        .from(items)
+        .where(and(eq(items.orgId, org.id), eq(items.itemType, "finished_good")))
+    )[0].m + 1;
+  const savedIds: number[] = [];
+  try {
+    await db.transaction(async (tx) => {
+      // sizes may trade names and codes (200 ml → 500 ml while 500 ml → 1 L): free them first, as
+      // names and codes are unique on every write, then write the new ones
+      for (const e of existing)
+        await tx.update(items).set({ name: `\u0001${e.id}`, code: null }).where(and(eq(items.id, e.id), eq(items.orgId, org.id)));
+      for (const r of rows) {
+        const old = existing.find((e) => e.id === r.id);
+        if (old) {
+          await tx
+            .update(items)
+            .set({ ...r.row, sortOrder: r.input.sortOrder ?? old.sortOrder, updatedBy: me.username, updatedAt: sql`now()` })
+            .where(and(eq(items.id, old.id), eq(items.orgId, org.id)));
+          savedIds.push(old.id);
+        } else {
+          const [row] = await tx.insert(items).values({ ...r.row, sortOrder: r.input.sortOrder ?? next++, orgId: org.id, createdBy: me.username, updatedBy: me.username }).returning({ id: items.id });
+          savedIds.push(row.id);
+        }
+      }
+    });
+  } catch (e) {
+    unique(e, "A product with this name and size, or this code,");
+  }
+  const all = await listItems(org.id, { includeInactive: true, type: "all" });
+  return savedIds.map((id) => all.find((i) => i.id === id)!);
 }
 
 /** Hard delete only for items never used; otherwise the caller should deactivate. */

@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { ApiError, type Executor, getDb, type Tx } from "@/modules/platform";
 import { items, units } from "./schema";
 import type { ItemType, ItemDTO, UnitDTO } from "./types";
+import type { SizeUnit } from "./size";
 
 /**
  * Items with their unit, in display order. Defaults to finished goods (what projections are about);
@@ -39,6 +40,9 @@ export async function listItems(
     code: item.code,
     name: item.name,
     nameLocal: item.nameLocal,
+    baseName: item.baseName ?? item.name,
+    size: item.size === null ? null : Number(item.size),
+    sizeUnit: item.sizeUnit as SizeUnit | null,
     categoryId: item.categoryId,
     unitId: unit.id,
     unit: unit.code,

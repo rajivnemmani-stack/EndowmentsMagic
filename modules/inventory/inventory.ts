@@ -5,6 +5,7 @@ import { activeRecipes, materialsFor } from "@/modules/bom";
 import { getItem, itemFacts, itemNames, lockItems, type ItemType } from "@/modules/catalog";
 import { publish } from "@/modules/events";
 import type { Actor } from "@/modules/identity";
+import { businessKind } from "@/modules/identity/client";
 import { addDays, q3, r2, type StockValue, todayIST } from "@/modules/platform/client";
 import { ApiError, assertNotFuture, day, type Executor, getDb, nextDocNo, stockQty as qty, type Tx } from "@/modules/platform";
 import { allocateFEFO, daysLeft, isExpired, soonWindow, type LotBalance } from "./inventory-math";
@@ -127,8 +128,9 @@ async function newLot(
 ) {
   const expiry = o.expiryDate ?? (it.shelfLifeDays !== null ? addDays(o.receivedOn, it.shelfLifeDays) : null);
   if (expiry && expiry < o.receivedOn) throw new ApiError(422, "bad_expiry", "Expiry can't be before the receipt date");
-  // every batch of a finished product carries its own expiry date (food safety, FEFO selling)
-  if (!expiry && it.itemType === "finished_good")
+  // a temple's prasadam: every batch carries its own expiry date (food safety, FEFO selling).
+  // A trader's goods (samidha, putta matti) often never expire: no shelf life means no expiry.
+  if (!expiry && it.itemType === "finished_good" && businessKind(me.tenant.modules) === "temple")
     throw new ApiError(422, "expiry_required", `Enter the expiry (best-before) date of this ${it.name} batch — or set its shelf life in Masters`);
   let lotNo = o.lotNo?.trim();
   if (!lotNo) {

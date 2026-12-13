@@ -97,7 +97,7 @@ export async function saveDay(me: Actor, date: string, input: z.infer<typeof Sal
       if (!f.allowDecimal && !Number.isInteger(l.qty)) throw new ApiError(422, "whole_only", `${f.name}: whole numbers only`);
     }
   }
-  // no rate typed → the price in force on the sale date (price master)
+  // no rate typed → the price in force on the sale date (before the first price: the first price)
   const prices = input.lines.some((l) => l.rate === null || l.rate === undefined) ? await pricesOn(me.orgId, date) : {};
   await db.transaction(async (tx) => {
     let d = await findDay(tx, me.orgId, date);

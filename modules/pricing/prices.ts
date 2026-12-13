@@ -3,13 +3,15 @@ import { and, asc, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ApiError, type Executor, getDb } from "@/modules/platform";
 import { itemPrices } from "./schema";
+import { pickPrices } from "./pick";
 import { itemFacts } from "@/modules/catalog";
 import type { Actor } from "@/modules/identity";
 import { isDay, todayIST } from "@/modules/platform/client";
 
 /**
  * Price master (selling prices of finished goods) with dated revisions.
- *   price on a day = the revision with the latest effective_from ≤ that day.
+ *   price on a day = the revision with the latest effective_from ≤ that day; a day before the
+ *   first price (an old bill entered later) takes that first price. See pick.ts.
  * Revisions in force today or earlier are history: never edited or removed (sales already used
  * them). Future revisions can be changed or withdrawn until their date.
  * Customer groups (parties) can have their own revisions; the standard price fills the gaps.
@@ -70,17 +72,17 @@ export async function pricesOn(orgId: number, day: string): Promise<Record<numbe
 /**
  * Prices a customer group pays on a date: the group's own revision where it has one, else the
  * standard price. `groupId` null = standard prices only.
+ * A day before a product's first price (an old bill entered after the price was set) takes that
+ * first price, so past bills fill in; a price that only starts in the future never does.
  */
 export async function pricesFor(db: Executor, orgId: number, day: string, groupId: number | null): Promise<Record<number, number>> {
+  const today = todayIST();
   const rows = await db
-    .selectDistinctOn([itemPrices.itemId, itemPrices.groupId], { itemId: itemPrices.itemId, groupId: itemPrices.groupId, price: itemPrices.price })
+    .select({ itemId: itemPrices.itemId, groupId: itemPrices.groupId, price: itemPrices.price, effectiveFrom: itemPrices.effectiveFrom })
     .from(itemPrices)
-    .where(and(eq(itemPrices.orgId, orgId), lte(itemPrices.effectiveFrom, day), groupId === null ? isNull(itemPrices.groupId) : or(isNull(itemPrices.groupId), eq(itemPrices.groupId, groupId))))
-    .orderBy(itemPrices.itemId, itemPrices.groupId, desc(itemPrices.effectiveFrom));
-  const out: Record<number, number> = {};
-  for (const r of rows) if (r.groupId === null && !(r.itemId in out)) out[r.itemId] = Number(r.price);
-  for (const r of rows) if (r.groupId !== null) out[r.itemId] = Number(r.price);
-  return out;
+    .where(and(eq(itemPrices.orgId, orgId), lte(itemPrices.effectiveFrom, day > today ? day : today), groupId === null ? isNull(itemPrices.groupId) : or(isNull(itemPrices.groupId), eq(itemPrices.groupId, groupId))))
+    .orderBy(asc(itemPrices.effectiveFrom));
+  return pickPrices(rows, day);
 }
 
 /** Add revisions (or change a not-yet-effective one on the same date). Today or later only. */

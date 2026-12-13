@@ -7,7 +7,7 @@ import { clientGroups } from "@/modules/parties/schema";
 // ---------------- price master ----------------
 /**
  * Selling-price revisions for finished goods. The price on a date = the revision with the latest
- * effective_from on or before that date. Revisions already in effect are history (never edited);
+ * effective_from on or before that date (before the first one: the first one, see pick.ts). Revisions already in effect are history (never edited);
  * future ones can be changed or withdrawn until their date.
  * A revision with a customer group is that group's price (an area or kind of buyer); a customer
  * in the group pays it, everyone else the standard price (group null).

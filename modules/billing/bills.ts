@@ -190,13 +190,17 @@ export async function customerStatement(orgId: number, clientId: number): Promis
   const c = (await clientsById(db, orgId, [clientId])).get(clientId);
   if (!c) throw new ApiError(404, "not_found", "Customer not found");
   const dues = (await listDues(orgId, "receive")).filter((d) => d.partyId === clientId && d.status !== "cancelled");
-  const open = dues.filter((d) => d.balance > 0).sort((a, b) => (a.billDate < b.billDate ? -1 : a.billDate > b.billDate ? 1 : a.id - b.id));
+  // in the order money is applied: what was owed before the app first, then bills from the oldest
+  const open = dues
+    .filter((d) => d.balance > 0)
+    .sort((a, b) => Number(isOldBalance(b)) - Number(isOldBalance(a)) || (a.billDate < b.billDate ? -1 : a.billDate > b.billDate ? 1 : a.id - b.id));
   return {
     client: { id: c.id, name: c.name, phone: c.phone, groupId: c.groupId, isReseller: c.isReseller, creditDays: c.creditDays },
-    billed: r2(dues.reduce((s, d) => s + d.amount, 0)),
+    // bills made in the app; an old balance was never billed here
+    billed: r2(dues.filter((d) => !isOldBalance(d)).reduce((s, d) => s + d.amount, 0)),
     received: r2(dues.reduce((s, d) => s + d.paid, 0)),
     balance: r2(open.reduce((s, d) => s + d.balance, 0)),
     open: open.map((d) => ({ dueId: d.id, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), billDate: d.billDate, dueDate: d.dueDate, amount: d.amount, paid: d.paid, balance: d.balance, promisedOn: d.promisedOn, description: d.description })),
-    payments: dues.flatMap((d) => d.payments.map((p) => ({ paidOn: p.paidOn, amount: p.amount, billNo: isOldBalance(d) ? "Old balance" : (d.billNo ?? d.docNo), voucherNo: p.voucherNo }))).sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1)),
+    payments: dues.flatMap((d) => d.payments.map((p) => ({ paidOn: p.paidOn, amount: p.amount, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), voucherNo: p.voucherNo }))).sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1)),
   };
 }

@@ -66,7 +66,16 @@ export async function onEvent(tx: Tx, ctx: EventContext, e: DomainEvent): Promis
       // already owned before the app: stock up, against the opening balance (not a purchase, not owed)
       const total = e.value.raw + e.value.packing + e.value.goods;
       if (total <= 0) return;
-      await post(tx, ctx, { type: "journal", date: e.date, narration: `Opening stock (${e.ref}), at cost`, source: "stock", sourceRef: e.ref, lines: [...stockLines(e.value, "debit"), { key: "opening_diff", credit: total }] }, AUTO);
+      // typed by a person for a past day, so a closed period stays closed (no AUTO)
+      await post(tx, ctx, { type: "journal", date: e.date, narration: `Opening stock (${e.ref}), at cost`, source: "opening_stock", sourceRef: e.ref, lines: [...stockLines(e.value, "debit"), { key: "opening_diff", credit: total }] });
+      return;
+    }
+    case "inventory.opening_stock_undone": {
+      const [live] = await tx
+        .select({ id: vouchers.id })
+        .from(vouchers)
+        .where(and(eq(vouchers.orgId, ctx.orgId), eq(vouchers.source, "opening_stock"), eq(vouchers.sourceRef, e.ref), isNull(vouchers.reversedById), isNull(vouchers.reversesId)));
+      if (live) await reverse(tx, ctx, live.id, "opening stock entered by mistake");
       return;
     }
     case "inventory.materials_out": {

@@ -150,4 +150,9 @@ export const common: Dictionary = {
   "Add stock of {n} products": "{n} ఉత్పత్తుల నిల్వ చేర్చండి",
   "Add stock of 1 product (worth {amount})": "1 ఉత్పత్తి నిల్వ చేర్చండి ({amount} విలువ)",
   "✓ Opening stock added: 1 product, worth {amount} at cost.": "✓ ప్రారంభ నిల్వ చేర్చబడింది: 1 ఉత్పత్తి, కొన్న ధరకు {amount} విలువ.",
+  "Take back this opening stock? Use this only if it was entered by mistake.": "ఈ ప్రారంభ నిల్వను వెనక్కి తీసుకోవాలా? పొరపాటున నమోదు చేసినప్పుడు మాత్రమే ఇది వాడండి.",
+  "Opening stock {doc} taken back.": "ప్రారంభ నిల్వ {doc} వెనక్కి తీసుకోబడింది.",
+  "Entered before": "ఇంతకు ముందు నమోదు చేసినవి",
+  "1 product": "1 ఉత్పత్తి",
+  "{n} products": "{n} ఉత్పత్తులు",
 };

@@ -401,7 +401,7 @@ function ReceiveDialog({ data, itemType, onClose, onDone }: { data: Masters; ite
  * cost him. Only the rows filled in are saved. The cost is what makes profit right later.
  */
 function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; stock: StockRowDTO[]; onClose: () => void; onDone: (t: string) => Promise<void> }) {
-  const { tr, lang, unitLabel } = useI18n();
+  const { tr, lang, unitLabel, locale } = useI18n();
   const today = todayIST();
   const products = data.items.filter((i) => i.itemType === "finished_good" && i.active);
   const [date, setDate] = useState(today);
@@ -410,11 +410,24 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
   );
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const filled = products.filter((p) => Number(rows[p.id]?.qty) > 0);
-  const missingCost = filled.filter((p) => rows[p.id].cost.trim() === "");
-  const value = filled.reduce((s, p) => s + Number(rows[p.id].qty) * Number(rows[p.id].cost || 0), 0);
+  const row = (id: number) => rows[id] ?? { qty: "", cost: "" };
+  const filled = products.filter((p) => Number(row(p.id).qty) > 0);
+  const missingCost = filled.filter((p) => row(p.id).cost.trim() === "");
+  const value = filled.reduce((s, p) => s + Number(row(p.id).qty) * Number(row(p.id).cost || 0), 0);
+  const { data: past, reload: reloadPast } = useJson<{ entries: { docNo: string; date: string; products: number; value: number; undone: boolean; canUndo: boolean }[] }>("/api/inventory/opening");
+  async function undo(docNo: string) {
+    if (!window.confirm(tr("Take back this opening stock? Use this only if it was entered by mistake."))) return;
+    setErr(null);
+    try {
+      await send(`/api/inventory/opening/${encodeURIComponent(docNo)}/undo`, "POST", {}, `Undo opening stock ${docNo}`);
+      await reloadPast();
+      await onDone(tr("Opening stock {doc} taken back.", { doc: docNo }));
+    } catch (x) {
+      setErr(tr(errorText(x)));
+    }
+  }
   const inStock = (id: number) => stock.find((r) => r.itemId === id)?.onHand ?? 0;
-  const set = (id: number, k: "qty" | "cost", v: string) => setRows({ ...rows, [id]: { ...rows[id], [k]: v.replace(/[^0-9.]/g, "") } });
+  const set = (id: number, k: "qty" | "cost", v: string) => setRows({ ...rows, [id]: { ...row(id), [k]: v.replace(/[^0-9.]/g, "") } });
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -426,7 +439,7 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
       const r = await send<{ products: number; value: number }>(
         "/api/inventory/opening",
         "POST",
-        { date, lines: filled.map((p) => ({ itemId: p.id, qty: Number(rows[p.id].qty), unitCost: Number(rows[p.id].cost) })) },
+        { date, lines: filled.map((p) => ({ itemId: p.id, qty: Number(row(p.id).qty), unitCost: Number(row(p.id).cost) })) },
         `Opening stock of ${filled.length} products`,
       );
       const n = r?.products ?? filled.length;
@@ -460,11 +473,11 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
                 </span>
                 <label className="flex items-center gap-1">
                   <span className="sr-only sm:hidden">{tr("How much")}</span>
-                  <input inputMode="decimal" value={rows[p.id].qty} onChange={(e) => set(p.id, "qty", e.target.value)} placeholder={tr("How much")} className="w-full min-w-0 rounded-md border border-neutral-300 px-2 py-1.5 text-right tabular-nums placeholder:text-xs sm:placeholder:text-transparent" aria-label={tr("How much {name}", { name: p.name })} name={`qty-${p.id}`} />
+                  <input inputMode="decimal" value={row(p.id).qty} onChange={(e) => set(p.id, "qty", e.target.value)} placeholder={tr("How much")} className="w-full min-w-0 rounded-md border border-neutral-300 px-2 py-1.5 text-right tabular-nums placeholder:text-xs sm:placeholder:text-transparent" aria-label={tr("How much {name}", { name: p.name })} name={`qty-${p.id}`} />
                   <span className="w-9 shrink-0 text-xs text-neutral-500">{unitLabel(p.unit)}</span>
                 </label>
-                <input inputMode="decimal" value={rows[p.id].cost} onChange={(e) => set(p.id, "cost", e.target.value)} placeholder={tr("Cost of one (₹)")}
-                  className={`w-full min-w-0 rounded-md border px-2 py-1.5 text-right tabular-nums placeholder:text-xs sm:placeholder:text-transparent ${Number(rows[p.id].qty) > 0 && rows[p.id].cost.trim() === "" ? "border-red-400" : "border-neutral-300"}`} aria-label={tr("Cost of one {name}", { name: p.name })} name={`cost-${p.id}`} />
+                <input inputMode="decimal" value={row(p.id).cost} onChange={(e) => set(p.id, "cost", e.target.value)} placeholder={tr("Cost of one (₹)")}
+                  className={`w-full min-w-0 rounded-md border px-2 py-1.5 text-right tabular-nums placeholder:text-xs sm:placeholder:text-transparent ${Number(row(p.id).qty) > 0 && row(p.id).cost.trim() === "" ? "border-red-400" : "border-neutral-300"}`} aria-label={tr("Cost of one {name}", { name: p.name })} name={`cost-${p.id}`} />
               </li>
             ))}
           </ul>
@@ -473,6 +486,20 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
         <button type="submit" disabled={busy || !filled.length} className={big} data-testid="opening-save">
           {!filled.length ? tr("Add to stock") : missingCost.length ? (filled.length === 1 ? tr("Add stock of 1 product") : tr("Add stock of {n} products", { n: filled.length })) : filled.length === 1 ? tr("Add stock of 1 product (worth {amount})", { amount: `₹${formatNumber(value)}` }) : tr("Add stock of {n} products (worth {amount})", { n: filled.length, amount: `₹${formatNumber(value)}` })}
         </button>
+        {!!past?.entries.length && (
+          <section className="border-t border-neutral-200 pt-3">
+            <h3 className="mb-1.5 text-sm font-semibold text-neutral-700">{tr("Entered before")}</h3>
+            <ul className="divide-y divide-neutral-100 rounded-lg border border-neutral-200 text-sm" data-testid="opening-past">
+              {past.entries.map((e) => (
+                <li key={e.docNo} className={`flex items-center gap-3 px-3 py-2 ${e.undone ? "text-neutral-400 line-through" : ""}`}>
+                  <span className="min-w-0 flex-1">{formatDay(e.date, locale)} · {e.products === 1 ? tr("1 product") : tr("{n} products", { n: e.products })}</span>
+                  <span className="tabular-nums">₹{formatNumber(e.value)}</span>
+                  {e.canUndo && <button type="button" onClick={() => void undo(e.docNo)} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="opening-undo">{tr("Undo")}</button>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </form>
     </Modal>
   );

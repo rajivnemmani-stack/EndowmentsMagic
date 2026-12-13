@@ -184,7 +184,7 @@ async function ownerMessage(me: Actor, m: { inboxId: number; from: string; body:
       const who = await pickClient(me, c.who, m.from);
       if (!who) return "customer unclear";
       const st = await customerStatement(me.orgId, who.id);
-      const lines = st.open.map((o) => `${o.billNo} (${nice(o.billDate)}): ${formatRupees(o.balance)}${o.promisedOn ? `, promised ${nice(o.promisedOn)}` : ""}`);
+      const lines = st.open.map((o) => `${o.old ? "Old balance" : `${o.billNo} (${nice(o.billDate)})`}: ${formatRupees(o.balance)}${o.promisedOn ? `, promised ${nice(o.promisedOn)}` : ""}`);
       const g = scores.get(who.id);
       const grade = g && g.grade !== "new" ? `\nReliability ${g.grade} (${g.score}/100)${g.reasons.length ? `: ${g.reasons.join(", ")}` : ""}` : "";
       await say(st.open.length ? `${who.name} owes ${formatRupees(st.balance)}${grade}\n${lines.join("\n")}` : `${who.name} owes nothing.${grade}`);
@@ -291,7 +291,7 @@ async function confirmDraft(me: Actor, d: Draft): Promise<string> {
   }
   const r = await db.transaction((tx) => receiveFromCustomer(tx, me, { clientId: d.clientId, paidOn: d.paidOn, amount: d.amount, cashAccountId: d.cashAccountId, instrumentRef: null, dueIds: null }));
   const st = await customerStatement(me.orgId, d.clientId);
-  return `Saved ${formatRupees(d.amount)} from ${st.client.name}: ${r.applied.map((a) => `${a.docNo} ${formatRupees(a.amount)}`).join(", ")}.\nThey owe ${formatRupees(st.balance)} now.`;
+  return `Saved ${formatRupees(d.amount)} from ${st.client.name}: ${r.applied.map((a) => `${a.old ? "Old balance" : a.docNo} ${formatRupees(a.amount)}`).join(", ")}.\nThey owe ${formatRupees(st.balance)} now.`;
 }
 
 // ---------------------------------------------------------------- customers

@@ -1,7 +1,7 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import { clientsById } from "@/modules/parties";
-import { listDues, markReminded } from "@/modules/payments";
+import { isOldBalance, listDues, markReminded } from "@/modules/payments";
 import { queueMessage } from "@/modules/messaging";
 import { getDb } from "@/modules/platform";
 import { organizations, tenants } from "@/modules/platform/schema";
@@ -52,7 +52,7 @@ export async function plannedReminders(orgId: number, s: ReminderSettings, today
       name: c.name,
       phone: c.phone,
       dueIds: sorted.map((d) => d.id),
-      open: sorted.map((d) => ({ billNo: d.billNo ?? d.docNo, billDate: d.billDate, balance: d.balance })),
+      open: sorted.map((d) => ({ billNo: d.billNo ?? d.docNo, billDate: d.billDate, balance: d.balance, old: isOldBalance(d) })),
       promisedToday: ripe.some((d) => d.promisedOn === today),
     });
   }

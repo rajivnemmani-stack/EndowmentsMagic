@@ -249,6 +249,54 @@ export async function addOpeningStock(tx: Tx, me: Actor, input: z.infer<typeof O
   return { docNo: doc, products: input.lines.length, value: r2(value.raw + value.packing + value.goods) };
 }
 
+/** Opening stock entered so far, newest first: what it was and whether it can still be undone. */
+export async function listOpeningStock(orgId: number): Promise<{ docNo: string; date: string; products: number; value: number; undone: boolean; canUndo: boolean }[]> {
+  const db = await getDb();
+  const rows = await db
+    .select({ docNo: stockMoves.docNo, lotId: stockMoves.lotId, date: stockMoves.moveDate, qty: stockMoves.qty, cost: stockLots.unitCost })
+    .from(stockMoves)
+    .innerJoin(stockLots, eq(stockLots.id, stockMoves.lotId))
+    .where(and(eq(stockMoves.orgId, orgId), like(stockMoves.docNo, "OPN-%")));
+  const lotIds = [...new Set(rows.map((r) => r.lotId))];
+  // a lot is "used" once anything other than its opening entry (or the undo of it) moved it
+  const used = new Set(
+    lotIds.length
+      ? (await db.select({ lotId: stockMoves.lotId }).from(stockMoves).where(and(eq(stockMoves.orgId, orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} not like 'OPN-%'`))).map((r) => r.lotId)
+      : [],
+  );
+  const docs = new Map<string, { docNo: string; date: string; lots: Set<number>; value: number; undone: boolean }>();
+  for (const r of rows) {
+    const base = r.docNo.replace(/-R\d+$/, "");
+    const d = docs.get(base) ?? { docNo: base, date: r.date, lots: new Set<number>(), value: 0, undone: false };
+    if (base !== r.docNo) d.undone = true;
+    else {
+      d.lots.add(r.lotId);
+      d.value = r2(d.value + Number(r.qty) * Number(r.cost ?? 0));
+    }
+    docs.set(base, d);
+  }
+  return [...docs.values()]
+    .map((d) => ({ docNo: d.docNo, date: d.date, products: d.lots.size, value: d.value, undone: d.undone, canUndo: !d.undone && ![...d.lots].some((l) => used.has(l)) }))
+    .sort((a, b) => (a.docNo < b.docNo ? 1 : -1));
+}
+
+/**
+ * Take back an opening stock entered by mistake (10000 typed for 1000): its stock goes out again and
+ * its entry in the books is reversed. Only while none of that stock has been sold or moved.
+ */
+export async function undoOpeningStock(tx: Tx, me: Actor, docNo: string): Promise<void> {
+  if (!/^OPN-/.test(docNo)) throw new ApiError(404, "not_found", "Opening stock not found");
+  const moves = await tx.select().from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), or(eq(stockMoves.docNo, docNo), like(stockMoves.docNo, `${docNo}-R%`))));
+  if (!moves.some((m) => m.docNo === docNo)) throw new ApiError(404, "not_found", "Opening stock not found");
+  if (moves.some((m) => m.docNo !== docNo)) throw new ApiError(409, "already_undone", "This opening stock was already undone");
+  await lockItems(tx, [...new Set(moves.map((m) => m.itemId))]);
+  const lotIds = moves.map((m) => m.lotId);
+  const [other] = await tx.select({ id: stockMoves.id }).from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} <> ${docNo}`)).limit(1);
+  if (other) throw new ApiError(409, "used", "Some of this stock was already sold or moved, so it can't be undone. Correct the count on the Stock screen instead.");
+  await insertMoves(tx, me, moves.map((m) => ({ lotId: m.lotId, itemId: m.itemId, type: "receipt" as const, qty: -Number(m.qty), date: m.moveDate, doc: `${docNo}-R1`, note: "Opening stock undone" })));
+  await publish(tx, me, { type: "inventory.opening_stock_undone", ref: docNo });
+}
+
 /** Stock in from the Inventory screen (opening stock, quick receipt). */
 export async function receive(tx: Tx, me: Actor, input: z.infer<typeof ReceiveInput>): Promise<{ docNo: string; lotNo: string }> {
   const doc = await nextDocNo(tx, me.orgId, "RCV", input.receivedOn);

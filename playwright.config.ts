@@ -5,6 +5,7 @@ const PORT = Number(process.env.E2E_PORT ?? 3000);
 
 export default defineConfig({
   testDir: "tests/e2e",
+  globalSetup: "./tests/e2e/warm-up.ts",
   // the long trade flows take ~15 s alone, but several times that while 4 workers share the dev server
   timeout: 120_000,
   // the dev server compiles each page the first time it is opened; with several workers at once

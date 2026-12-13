@@ -158,10 +158,10 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
               <button type="button" onClick={() => whatsappText(reminderMessage(st.client.name, st.open), st.client.phone ?? undefined)} className={secondaryBtn}>{tr("WhatsApp reminder")}</button>
             )}
             <button type="button" onClick={() => setMode("edit")} className={secondaryBtn} data-testid="customer-edit">{tr("Change details")}</button>
-            {can("payments.edit") && <button type="button" onClick={() => { setNote(null); setMode(mode === "old" ? null : "old"); }} className={secondaryBtn} data-testid="customer-old">+ {tr("Old balance")}</button>}
+            {can("accounts.post") && <button type="button" onClick={() => { setNote(null); setMode(mode === "old" ? null : "old"); }} className={secondaryBtn} data-testid="customer-old">+ {tr("Old balance")}</button>}
           </div>
 
-          {mode === "old" && <OldBalanceForm clientId={id} name={st.client.name} onCancel={() => setMode(null)} onDone={async (text) => { setMode(null); setNote({ ok: true, text }); await reload(); nav.refresh(); }} />}
+          {mode === "old" && <OldBalanceForm clientId={id} name={st.client.name} oldestBill={st.open.filter((o) => !o.old).map((o) => o.billDate).sort()[0] ?? null} onCancel={() => setMode(null)} onDone={async (text) => { setMode(null); setNote({ ok: true, text }); await reload(); nav.refresh(); }} />}
           {mode === "promise" && <PromiseForm clientId={id} open={st.open} current={promised} onDone={async (text) => { setMode(null); setNote({ ok: true, text }); await reload(); nav.refresh(); }} />}
           <Notice note={note} />
 
@@ -174,7 +174,7 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
                 {st.open.map((o) => (
                   <li key={o.dueId}>
                     {o.old ? (
-                      <OldBalanceRow o={o} canUndo={can("payments.edit")} onUndone={async (text) => { setNote({ ok: true, text }); await reload(); nav.refresh(); }} onFail={setNote} />
+                      <OldBalanceRow o={o} canUndo={can("accounts.post")} onUndone={async (text) => { setNote({ ok: true, text }); await reload(); nav.refresh(); }} onFail={setNote} />
                     ) : (
                       <OpenBillRow o={o} onOpen={(billNo) => void openBill(billNo)} />
                     )}
@@ -192,7 +192,7 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
                   <li key={`${p.voucherNo}-${p.billNo}`} className="flex items-center justify-between gap-3 px-3 py-2">
                     <span className="min-w-0">
                       <span className="block">{formatDay(p.paidOn, locale)}</span>
-                      <span className="block truncate text-xs text-neutral-500">{tr("for {bill}", { bill: p.billNo })}</span>
+                      <span className="block truncate text-xs text-neutral-500">{tr("for {bill}", { bill: p.old ? tr("Old balance") : p.billNo })}</span>
                     </span>
                     <b className="shrink-0 tabular-nums text-emerald-800">{rs(p.amount)}</b>
                   </li>

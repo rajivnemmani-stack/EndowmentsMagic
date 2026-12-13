@@ -7,11 +7,12 @@ import { field, Field, Notice, type Note, primaryBtn, rs, secondaryBtn, useFailu
  * What a customer already owed before the app ("old 320"): one amount, no items. It is paid off
  * first, shows in reminders and on the next bill as "old", and is not counted as a sale now.
  */
-export function OldBalanceForm({ clientId, name, onDone, onCancel }: { clientId: number; name: string; onDone: (text: string) => Promise<void>; onCancel: () => void }) {
+export function OldBalanceForm({ clientId, name, oldestBill, onDone, onCancel }: { clientId: number; name: string; oldestBill: string | null; onDone: (text: string) => Promise<void>; onCancel: () => void }) {
   const { tr, locale } = useI18n();
   const fail = useFailure();
   const today = todayIST();
-  const [f, setF] = useState({ amount: "", asOn: today, note: "" });
+  // owed from before their oldest unpaid bill in the app (it was there first), else from today
+  const [f, setF] = useState({ amount: "", asOn: oldestBill ?? today, note: "" });
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   const amount = Number(f.amount);

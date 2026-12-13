@@ -101,3 +101,18 @@ export async function actAs(ctx: Page | APIRequestContext, username: "admin" | "
   const res = await request.post("/api/auth/switch", { data: { username } });
   if (!res.ok()) throw new Error(`switch to ${username}: ${res.status()}`);
 }
+
+/**
+ * GET for reading data between screen steps. A kept-alive connection the dev server closes just as
+ * the next request goes out shows up as ECONNRESET (nothing reached the app); a read is safe to
+ * send again, so it is retried once for that error only.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- like Response.json(): the caller knows the shape
+export async function getJson<T = any>(ctx: APIRequestContext, url: string): Promise<T> {
+  try {
+    return (await (await ctx.get(url)).json()) as T;
+  } catch (e) {
+    if (!String(e).includes("ECONNRESET")) throw e;
+    return (await (await ctx.get(url)).json()) as T;
+  }
+}

@@ -465,6 +465,7 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await size(0).locator('select[name="soldBy"]').selectOption({ label: "Pieces" });
   await size(0).locator('input[name="price"]').fill("30");
   await size(0).locator('input[name="cost"]').fill("20");
+  await size(0).locator('input[name="code"]').fill(`RW${tag}`);
   await form.getByTestId("size-add").click();
   await size(1).locator('input[name="size"]').fill("500");
   await form.getByTestId("item-save").click();
@@ -503,6 +504,23 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await form.getByTestId("item-save").click();
   await expect(page.getByTestId(`product-row-${gulab}`).getByTestId("product-sizes")).toHaveText(/500 ml.*1 L/);
 
+  // all sizes are saved together: a taken code on the new 2 L saves nothing, and the retry works
+  await page.getByTestId(`product-row-${gulab}`).click();
+  await form.getByTestId("size-add").click();
+  await size(2).locator('input[name="size"]').fill("2");
+  await size(2).locator('select[name="sizeUnit"]').selectOption("l");
+  await size(2).locator('input[name="code"]').fill(`RW${tag}`);
+  await size(0).locator('input[name="cost"]').fill("15");
+  await form.getByTestId("item-save").click();
+  await expect(form.getByRole("alert")).toContainText("already exists");
+  const gulabItems = async () => ((await getJson(r, "/api/masters")).items as { name: string; purchasePrice: number | null }[]).filter((i) => i.name.startsWith(gulab));
+  expect((await gulabItems()).map((i) => i.name).sort()).toEqual([`${gulab} 1 L`, `${gulab} 500 ml`]);
+  expect((await gulabItems()).every((i) => i.purchasePrice === null)).toBeTruthy();
+  await size(2).locator('input[name="code"]').fill("");
+  await form.getByTestId("item-save").click();
+  await expect(page.getByTestId(`product-row-${gulab}`).getByTestId("product-sizes")).toHaveText(/500 ml.*1 L.*2 L/);
+  expect((await gulabItems()).find((i) => i.name === `${gulab} 500 ml`)!.purchasePrice).toBe(15);
+
   // many old products at once: the list offers to make them all sizes, after showing what changes
   const kumkum = `Kumkum ${tag}`;
   expect((await r.post("/api/items", { data: { itemType: "finished_good", name: `${kumkum} 50 gms`, unitId: pcs, categoryId: null } })).ok()).toBeTruthy();
@@ -512,6 +530,32 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await page.getByTestId("size-tidy-go").click();
   await expect(page.getByRole("status")).toContainText(/now (a size|sizes)/);
   await expect(page.getByTestId(`product-row-${kumkum}`).getByTestId("product-sizes")).toContainText("50 g");
+  await expect(page.getByTestId("size-tidy")).toHaveCount(0);
+
+  // a one-size product switched off can be switched on again
+  await page.getByTestId(`product-row-${kumkum}`).click();
+  await form.locator('input[name="active"]').uncheck();
+  await form.getByTestId("item-save").click();
+  await expect(page.getByTestId(`product-row-${kumkum}`)).toHaveCount(0);
+  await page.getByText("Show inactive").click();
+  await page.getByTestId(`product-row-${kumkum}`).click();
+  await form.locator('input[name="active"]').check();
+  await form.getByTestId("item-save").click();
+  await page.getByText("Show inactive").click();
+  await expect(page.getByTestId(`product-row-${kumkum}`)).toContainText("Active");
+
+  // two old products of the same size ("500 ml Neer", "Ne er 500 ml"): only one becomes the size
+  const neer = `Neer${tag}`;
+  for (const n of [`500 ml ${neer}`, `Ne er${tag} 500 ml`]) expect((await r.post("/api/items", { data: { itemType: "finished_good", name: n, unitId: pcs, categoryId: null } })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId("size-tidy-open").click();
+  await page.getByTestId("size-tidy-go").click();
+  await expect(page.getByRole("status")).toContainText(`Left as they were, as that size is already there: Ne er${tag} 500 ml`);
+  await expect(page.getByTestId(`product-row-${neer}`).getByTestId("product-sizes")).toHaveText(/^\s*500 ml · pcs\s*$/);
+  // the one left over is retired, so the offer goes away
+  await page.getByTestId(`product-row-Ne er${tag} 500 ml`).click();
+  await form.locator('input[name="active"]').uncheck();
+  await form.getByTestId("item-save").click();
   await expect(page.getByTestId("size-tidy")).toHaveCount(0);
 
   // stock of both rose water sizes, then the order: 24 bottles of 500 ml at 30, 10 dozen of 100 ml at 84

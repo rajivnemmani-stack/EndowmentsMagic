@@ -5,7 +5,7 @@ import type { Actor } from "@/modules/identity";
 import { ApiError, getDb, idempotencyKey } from "@/modules/platform";
 import { formatRupees } from "@/modules/platform/client";
 import { sizedName, withoutSize } from "@/modules/catalog/client";
-import { CategoryInput, createCategory, createItem, createStorage, createUnit, deleteCategory, deleteItem, ItemInput, itemsForAdmin, reorderItems, StorageInput, UnitInput, updateCategory, updateItem, updateStorage, updateUnit } from "@/modules/catalog";
+import { CategoryInput, createCategory, createItem, createStorage, createUnit, deleteCategory, deleteItem, ItemInput, itemsForAdmin, ProductInput, reorderItems, saveProduct, StorageInput, UnitInput, updateCategory, updateItem, updateStorage, updateUnit } from "@/modules/catalog";
 import { ClientInput, createClient, createSupplier, listClientGroups, listClients, listSuppliers, SupplierInput, updateClient, updateSupplier } from "@/modules/parties";
 import { cancelDue, changeDueDate, getDue } from "@/modules/payments";
 import { priceHistory, revise, ReviseInput, withdraw } from "@/modules/pricing";
@@ -77,6 +77,27 @@ const itemUpdate = defineAction({
     return { title: `Change ${TYPE[cur.itemType].toLowerCase()}: ${cur.name}`, ref: `item:${p.id}`, before: itemSnap(m, asItemFields(cur)), after: itemSnap(m, p.input) };
   },
   apply: async (me, p) => ({ item: await updateItem(me, p.id, p.input, FRACTIONAL_CHECKS) }),
+});
+
+// a product and all its sizes as one change: approved (or applied) together, never half
+const productSave = defineAction({
+  code: "catalog.product.save",
+  operation: "update",
+  permission: "masters.edit",
+  schema: ProductInput,
+  describe: async (me, p) => {
+    const m = await itemsForAdmin(me);
+    const base = p.sizes[0].item.name;
+    const olds = p.sizes.flatMap((s) => (s.id === null ? [] : [itemOf(m, s.id)]));
+    const snap = (list: ItemFields[]): Snapshot => Object.fromEntries(list.map((i) => [sizedName(i.name, i.size, i.sizeUnit), `${m.units.find((u) => u.id === i.unitId)?.code ?? ""}${i.purchasePrice === null ? "" : `, usual ${formatRupees(i.purchasePrice)}`}${i.active ? "" : ", not selling"}`]));
+    return {
+      title: `${olds.length ? "Change" : "New"} product: ${base} (${p.sizes.length === 1 ? "1 size" : `${p.sizes.length} sizes`})`,
+      ref: olds.length ? `item:${olds[0].id}` : `new-item:${base.toLowerCase()}`,
+      before: olds.length ? snap(olds.map(asItemFields)) : null,
+      after: snap(p.sizes.map((s) => s.item)),
+    };
+  },
+  apply: async (me, p) => ({ items: await saveProduct(me, p, FRACTIONAL_CHECKS) }),
 });
 
 const ById = z.object({ id });
@@ -543,6 +564,7 @@ const poStatus = defineAction({
 });
 
 export const CONTROLLED = {
+  productSave,
   itemCreate,
   itemUpdate,
   itemDelete,

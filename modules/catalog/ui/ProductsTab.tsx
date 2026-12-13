@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState } from "react";
 import { AuditLine, errorText, sentForApproval, todayIST, useI18n, useJson } from "@/modules/platform/client";
 import { useBusiness, useSession } from "@/modules/identity/client";
-import { productKey, SIZE_UNITS, sizedName, sizeInName, sizeLabel, withoutSize, type SizeUnit } from "../size";
+import { productKey, SIZE_UNITS, sizeInName, sizeLabel, withoutSize, type SizeUnit } from "../size";
 import type { ItemDTO } from "../types";
 import { api, type Masters } from "./useMasters";
 
@@ -69,8 +69,13 @@ export function ProductsTab({ data, setData, readOnly }: { data: Masters; setDat
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<number | "all">("all");
   const [showInactive, setShowInactive] = useState(false);
-  /** null = closed, "new" = a new product, else the product's key */
-  const [editing, setEditing] = useState<string | null>(null);
+  /** null = closed; else the sizes being edited (none yet for a new product) and the form's key */
+  const [editing, setEditing] = useState<{ ids: number[]; n: number } | null>(null);
+  const formN = useRef(0);
+  const open = (ids: number[]) => {
+    setMsg(null);
+    setEditing({ ids, n: ++formN.current });
+  };
   const [msg, setMsg] = useState<string | null>(null);
   const prices = useJson<{ revisions: PriceRevision[] }>("/api/prices");
   const priceOf = useMemo(() => new Map((prices.data?.revisions ?? []).filter((r) => r.groupId === null && r.state === "current").map((r) => [r.itemId, r.price])), [prices.data]);
@@ -101,25 +106,35 @@ export function ProductsTab({ data, setData, readOnly }: { data: Masters; setDat
     setMsg(null);
     const done: ItemDTO[] = [];
     const skipped: string[] = [];
-    // two old products that end up the same ("500 ml Rose water", "Rose water 500 ml"): the first only
-    const taken = new Set(mine.filter((i) => !messy.includes(i)).map((i) => i.name.toLowerCase()));
+    let waiting = 0;
+    // the same size of the same product twice ("500 ml Rosewater", "Rose Water 500 ml"): the first only
+    const slot = (base: string, size: number | null, unit: string | null) => `${productKey(base)}|${sizeLabel(size, unit)}`;
+    const taken = new Set(mine.filter((i) => i.size !== null).map((i) => slot(i.baseName, i.size, i.sizeUnit)));
     try {
       for (const i of messy) {
         const s = sizeInName(i.name)!;
-        const target = sizedName(s.base, s.size, s.unit).toLowerCase();
-        if (taken.has(target)) {
+        const at = slot(s.base, s.size, s.unit);
+        if (taken.has(at)) {
           skipped.push(i.name);
           continue;
         }
-        taken.add(target);
+        taken.add(at);
         const local = i.nameLocal ? (sizeInName(i.nameLocal)?.base ?? i.nameLocal) : null;
-        const { item } = await api<{ item: ItemDTO }>(`/api/items/${i.id}`, "PUT", asInput(i, { name: s.base, nameLocal: local, size: s.size, sizeUnit: s.unit }), `Size of ${i.name}`);
-        done.push(item);
+        try {
+          const { item } = await api<{ item: ItemDTO }>(`/api/items/${i.id}`, "PUT", asInput(i, { name: s.base, nameLocal: local, size: s.size, sizeUnit: s.unit }), `Size of ${i.name}`);
+          done.push(item);
+        } catch (e) {
+          if (!sentForApproval(e)) throw e;
+          waiting++;
+        }
       }
       setTidying(false);
       setMsg(
-        (done.length === 1 ? tr("1 product is now a size of its product.") : tr("{n} products are now sizes of their products.", { n: done.length })) +
-          (skipped.length ? ` ${tr("Left as they were, as that size is already there: {names}. Open the product to untick the one you don't sell.", { names: skipped.join(", ") })}` : ""),
+        [
+          done.length === 1 ? tr("1 product is now a size of its product.") : done.length ? tr("{n} products are now sizes of their products.", { n: done.length }) : "",
+          waiting ? tr("{n} sent for approval.", { n: waiting }) : "",
+          skipped.length ? tr("Left as they were, as that size is already there: {names}. Open the product to untick the one you don't sell.", { names: skipped.join(", ") }) : "",
+        ].filter(Boolean).join(" "),
       );
     } catch (e) {
       setMsg(tr(errorText(e)));
@@ -150,7 +165,9 @@ export function ProductsTab({ data, setData, readOnly }: { data: Masters; setDat
     }
   }
 
-  const current = editing && editing !== "new" ? products.find((p) => p.key === editing) : undefined;
+  // pinned to the sizes it opened with, so a rename (a new grouping key) keeps the form on them
+  const editedSizes = editing ? mine.filter((i) => editing.ids.includes(i.id)).sort(bySize) : [];
+  const current: Product | undefined = editedSizes.length ? { key: productKey(editedSizes[0].baseName), base: editedSizes[0].baseName, sizes: editedSizes } : undefined;
   const th = "border-b border-neutral-200 px-3 py-2";
   const td = "border-b border-neutral-100 px-3 py-2 align-top";
 
@@ -171,7 +188,7 @@ export function ProductsTab({ data, setData, readOnly }: { data: Masters; setDat
           </label>
           <span className="text-xs text-neutral-500">{products.length === 1 ? tr("1 product") : tr("{n} products", { n: products.length })}</span>
           {!readOnly && (
-            <button type="button" onClick={() => { setMsg(null); setEditing("new"); }} data-testid="new-item" className="ml-auto rounded bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90">
+            <button type="button" onClick={() => open([])} data-testid="new-item" className="ml-auto rounded bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90">
               + {tr("New product")}
             </button>
           )}
@@ -240,8 +257,8 @@ export function ProductsTab({ data, setData, readOnly }: { data: Masters; setDat
                 const local = first.nameLocal ? withoutSize(first.nameLocal, first.size, first.sizeUnit) : null;
                 const shown = p.sizes.filter((s) => showInactive || s.active);
                 return (
-                  <tr key={p.key} data-testid={`product-row-${p.base}`} onClick={() => { setMsg(null); setEditing(p.key); }}
-                    className={`cursor-pointer ${editing === p.key ? "bg-orange-50" : "hover:bg-neutral-50"} ${live ? "" : "text-neutral-400"}`}>
+                  <tr key={p.key} data-testid={`product-row-${p.base}`} onClick={() => open(p.sizes.map((x) => x.id))}
+                    className={`cursor-pointer ${editing?.ids.some((id) => p.sizes.some((x) => x.id === id)) ? "bg-orange-50" : "hover:bg-neutral-50"} ${live ? "" : "text-neutral-400"}`}>
                     {!readOnly && (
                       <td className="hidden border-b border-neutral-100 px-2 py-2 align-top sm:table-cell" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center gap-0.5">
@@ -281,11 +298,12 @@ export function ProductsTab({ data, setData, readOnly }: { data: Masters; setDat
 
       {editing !== null && (
         <ProductForm
-          key={editing === "new" ? `new-${mine.length}` : editing}
+          key={editing.n}
           product={current}
+          all={mine}
           data={data}
           priceOf={priceOf}
-          others={products.filter((p) => p.key !== current?.key)}
+          others={products.filter((p) => !p.sizes.some((x) => editing.ids.includes(x.id)))}
           defaultCategoryId={cat === "all" ? null : cat}
           readOnly={readOnly}
           onSaved={(saved, text) => {
@@ -295,12 +313,15 @@ export function ProductsTab({ data, setData, readOnly }: { data: Masters; setDat
             setEditing(null);
           }}
           onPartlySaved={(saved) => {
+            // the sizes are saved, the prices not: keep the form on them for a retry
             setData((d) => d && { ...d, items: [...d.items.filter((i) => !saved.some((s) => s.id === i.id)), ...saved].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id) });
+            setEditing((e) => e && { ...e, ids: saved.map((x) => x.id) });
             void prices.reload();
           }}
-          onRemoved={(ids) => {
+          onRemoved={(ids, all) => {
             setData((d) => d && { ...d, items: d.items.filter((i) => !ids.includes(i.id)) });
-            setEditing(null);
+            if (all) setEditing(null);
+            else setEditing((e) => e && { ...e, ids: e.ids.filter((x) => !ids.includes(x)) });
           }}
           onClose={() => setEditing(null)}
         />
@@ -325,6 +346,8 @@ interface SizeRow {
 
 function ProductForm(props: {
   product?: Product;
+  /** every product size, to find the saved item of a row */
+  all: ItemDTO[];
   data: Masters;
   priceOf: Map<number, number>;
   others: Product[];
@@ -332,7 +355,7 @@ function ProductForm(props: {
   readOnly: boolean;
   onSaved: (saved: ItemDTO[], text: string) => void;
   onPartlySaved: (saved: ItemDTO[]) => void;
-  onRemoved: (ids: number[]) => void;
+  onRemoved: (ids: number[], all: boolean) => void;
   onClose: () => void;
 }) {
   const { product, data, priceOf, readOnly } = props;
@@ -353,6 +376,8 @@ function ProductForm(props: {
     vendorId: first?.preferredSupplierId ?? null,
     active: product ? product.sizes.some((s) => s.active) : true,
   });
+  // sizes grouped from old products may differ in these; only what is changed here is written to all
+  const [init] = useState(f);
   const [rows, setRows] = useState<SizeRow[]>(
     product
       ? product.sizes.map((s, k) => ({
@@ -419,35 +444,39 @@ function ProductForm(props: {
     }
     setBusy(true);
     setErr(null);
-    const saved: ItemDTO[] = [];
-    /** row → its item once saved (a new size gets its id here) */
-    const idOf = new Map<number, number>();
-    try {
-      for (const r of rows) {
-        const old = product?.sizes.find((s) => s.id === r.id);
-        const size = r.size.trim() === "" ? null : Number(r.size);
-        const payload = {
-          itemType: "finished_good",
+    let saved: ItemDTO[] = [];
+    const labelOf = (r: SizeRow) => (r.size.trim() === "" ? "" : sizeLabel(Number(r.size), r.sizeUnit));
+    const sellingLabels = rows.filter((r) => r.active).map(labelOf);
+    const sizes = rows.map((r) => {
+      const old = r.id === null ? undefined : props.all.find((i) => i.id === r.id);
+      // a size no longer sold that repeats one still sold keeps its own old name (names are unique)
+      if (old && !r.active && sellingLabels.includes(labelOf(r))) return { id: old.id, item: { ...asInput(old), active: false } };
+      const size = r.size.trim() === "" ? null : Number(r.size);
+      const changed = (k: keyof typeof f) => !old || f[k] !== init[k];
+      return {
+        id: old?.id ?? null,
+        item: {
+          itemType: "finished_good" as const,
           name: f.base.trim(),
-          nameLocal: f.baseLocal.trim() || null,
+          nameLocal: changed("baseLocal") ? f.baseLocal.trim() || null : old!.nameLocal === null ? null : withoutSize(old!.nameLocal, old!.size, old!.sizeUnit),
           code: r.code.trim() || null,
-          categoryId: f.categoryId,
+          categoryId: changed("categoryId") ? f.categoryId : old!.categoryId,
           unitId: r.unitId,
-          shelfLifeDays: f.shelfLife.trim() === "" ? null : Number(f.shelfLife),
+          shelfLifeDays: changed("shelfLife") ? (f.shelfLife.trim() === "" ? null : Number(f.shelfLife)) : old!.shelfLifeDays,
           storageId: old?.storageId ?? null,
           active: f.active && r.active,
           purchasePrice: r.cost.trim() === "" ? null : Number(r.cost),
-          preferredSupplierId: f.vendorId,
+          preferredSupplierId: changed("vendorId") ? f.vendorId : old!.preferredSupplierId,
+          sortOrder: old?.sortOrder,
           size,
           sizeUnit: size === null ? null : r.sizeUnit,
-        };
-        const label = sizedName(payload.name, size, payload.sizeUnit);
-        const { item } = old
-          ? await api<{ item: ItemDTO }>(`/api/items/${old.id}`, "PUT", { ...payload, sortOrder: old.sortOrder }, `Update ${label}`)
-          : await api<{ item: ItemDTO }>("/api/items", "POST", payload, `Add ${label}`);
-        saved.push(item);
-        idOf.set(r.k, item.id);
-      }
+        },
+      };
+    });
+    try {
+      // every size together: all saved, or none
+      saved = (await api<{ items: ItemDTO[] }>("/api/products", "POST", { sizes }, `${product ? "Update" : "Add"} ${f.base.trim()}`)).items;
+      const idOf = new Map(rows.map((r, k) => [r.k, saved[k].id]));
       setRows(rows.map((r) => ({ ...r, id: idOf.get(r.k) ?? r.id })));
       // selling prices from today, for the sizes whose price was typed or changed
       const changed = rows
@@ -465,7 +494,7 @@ function ProductForm(props: {
     } catch (e2) {
       if (saved.length) props.onPartlySaved(saved);
       if (sentForApproval(e2)) props.onClose();
-      else setErr(tr(errorText(e2)));
+      else setErr(saved.length ? tr("{name} is saved, but its prices are not: {error}", { name: f.base.trim(), error: tr(errorText(e2)) }) : tr(errorText(e2)));
     } finally {
       setBusy(false);
     }
@@ -474,10 +503,15 @@ function ProductForm(props: {
   const neverUsed = !!product && product.sizes.every((s) => !used.has(s.id));
   async function remove() {
     if (!product || !window.confirm(tr("Permanently delete {name}? It has never been used, so no history is lost. This cannot be undone.", { name: product.base }))) return;
+    const gone: number[] = [];
     try {
-      for (const s of product.sizes) await api(`/api/items/${s.id}`, "DELETE", undefined, `Delete ${s.name}`);
-      props.onRemoved(product.sizes.map((s) => s.id));
+      for (const s of product.sizes) {
+        await api(`/api/items/${s.id}`, "DELETE", undefined, `Delete ${s.name}`);
+        gone.push(s.id);
+      }
+      props.onRemoved(gone, true);
     } catch (e) {
+      if (gone.length) props.onRemoved(gone, false);
       if (sentForApproval(e)) props.onClose();
       else setErr(tr(errorText(e)));
     }
@@ -604,7 +638,12 @@ function ProductForm(props: {
             <span className="mt-1 block text-xs text-neutral-500">{f.shelfLife === "" ? tr("Leave empty if it doesn't expire") : tr("Expires {n} days after it is received", { n: f.shelfLife })}</span>
           </label>
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-0.5" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} name="active" />
+            <input type="checkbox" className="mt-0.5" checked={f.active} name="active"
+              onChange={(e) => {
+                setF({ ...f, active: e.target.checked });
+                // selling it again: all its sizes, until one is unticked
+                if (e.target.checked) setRows(rows.map((r) => ({ ...r, active: true })));
+              }} />
             <span>
               {t("active")}
               <span className="block text-xs text-neutral-500">{w("inactiveHint")}</span>

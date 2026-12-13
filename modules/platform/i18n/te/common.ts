@@ -190,4 +190,6 @@ export const common: Dictionary = {
   "Stock, prices and bills stay the same; the name is just written as the product and its size.": "నిల్వ, ధరలు, బిల్లులు మారవు; పేరు మాత్రం ఉత్పత్తి, దాని సైజుగా రాయబడుతుంది.",
   "Make them sizes": "సైజులుగా మార్చు",
   "{size} is there twice. Change one, or untick Still selling on one.": "{size} రెండుసార్లు ఉంది. ఒకదాన్ని మార్చండి, లేదా ఒకదానిపై 'ఇంకా అమ్ముతున్నారు' టిక్ తీసేయండి.",
+  "{n} sent for approval.": "{n} ఆమోదానికి పంపబడ్డాయి.",
+  "{name} is saved, but its prices are not: {error}": "{name} సేవ్ అయింది, కానీ దాని ధరలు కాలేదు: {error}",
 };

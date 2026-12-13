@@ -35,7 +35,9 @@ export function CustomerPicker({ customers, onPick, groupName }: { customers: Cu
 export function ProductPicker({ products, rates, skip, onPick }: { products: Product[]; rates: Record<number, number> | null; skip: number[]; onPick: (p: Product) => void }) {
   const { tr, unitLabel } = useI18n();
   const [q, setQ] = useState("");
-  const shown = products.filter((p) => !skip.includes(p.id) && matches(q.replace(/(\d)\s*([a-zA-Z])/g, "$1 $2"), p.name, p.nameLocal));
+  // "500ml" finds "Rose water 500 ml", and an old "Gangajal 1ltr" still finds itself
+  const spaced = q.replace(/(\d)([a-zA-Z])/g, "$1 $2");
+  const shown = products.filter((p) => !skip.includes(p.id) && (matches(q, p.name, p.nameLocal) || matches(spaced, p.name, p.nameLocal)));
   // sizes of one product, in the order they came
   const groups: Product[][] = [];
   const at = new Map<string, Product[]>();

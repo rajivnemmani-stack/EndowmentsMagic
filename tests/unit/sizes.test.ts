@@ -36,5 +36,8 @@ describe("pack sizes", () => {
     expect(matchItem("500 ml rose water", items)?.item.id).toBe(1);
     expect(matchItem("100ml gangajal", items)?.item.id).toBe(3);
     expect(matchItem("rose water 100 ml", items)?.item.id).toBe(2);
+    // a size that isn't there is not quietly swapped for another one
+    expect(matchItem("rose water 200 ml", items)).toBeNull();
+    expect(matchItem("rose water 1 L", items)).toBeNull();
   });
 });

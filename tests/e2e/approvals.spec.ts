@@ -62,7 +62,8 @@ test("rules: rejection needs a note, nobody approves their own change, the EO's 
   const own = await eo.post("/api/units", { data: { ...unit, code: `${code}e` } });
   expect(own.status()).toBe(200);
   const all = await (await eo.get("/api/approvals?box=all&status=approved")).json();
-  expect(all.requests[0].title).toBe(`New unit: ${code}e`);
+  // other tests approve things at the same time, so look for this one rather than the newest
+  expect(all.requests.map((r: { title: string }) => r.title)).toContain(`New unit: ${code}e`);
 
   // the Administrator is a super user: own changes apply at once too
   const admin = await playwright.request.newContext({ baseURL });

@@ -24,9 +24,9 @@ export function billMessage(b: { lines: { name: string; qty: number; unit: strin
 }
 
 /** A reminder listing every open bill and the total. */
-export function reminderMessage(name: string, open: { billNo: string; billDate: string; balance: number }[], promisedToday = false): string {
+export function reminderMessage(name: string, open: { billNo: string; billDate: string; balance: number; old?: boolean }[], promisedToday = false): string {
   const total = open.reduce((s, o) => s + o.balance, 0);
-  const lines = open.map((o) => `${o.billNo} (${o.billDate}): ${rs(o.balance)}`);
+  const lines = open.map((o) => (o.old ? `Old balance: ${rs(o.balance)}` : `${o.billNo} (${o.billDate}): ${rs(o.balance)}`));
   const sum = open.length > 1 ? [`${open.map((o) => n(o.balance)).join(" + ")} = ${rs(total)}`] : [`Total ${rs(total)}`];
   return [`Namaste ${name},`, ...(promisedToday ? ["As you said, today is the day for payment.", ""] : []), ...lines, "", ...sum, "", "Please make payment"].join("\n");
 }

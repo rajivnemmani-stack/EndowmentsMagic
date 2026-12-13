@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { addDays, todayIST } from "@/modules/platform/dates";
-import { actAs } from "@/tests/e2e/helpers";
+import { actAs, getJson } from "@/tests/e2e/helpers";
 
 /**
  * The trader's day on the phone-first bills screen (demo business "Sri Pooja Traders", user trader).
@@ -13,10 +13,10 @@ interface Setup {
   groups: { id: number; name: string }[];
   products: { id: number; name: string; onHand: number; listPrice: number | null }[];
 }
-const setup = async (r: APIRequestContext): Promise<Setup> => (await r.get("/api/bills/setup")).json();
+const setup = (r: APIRequestContext): Promise<Setup> => getJson<Setup>(r, "/api/bills/setup");
 const onHand = async (r: APIRequestContext, name: string) => (await setup(r)).products.find((p) => p.name === name)!.onHand;
 const billsOf = async (r: APIRequestContext, clientId: number): Promise<{ id: number; docNo: string; billDate: string; status: string }[]> =>
-  (await (await r.get(`/api/bills?clientId=${clientId}`)).json()).bills;
+  (await getJson(r, `/api/bills?clientId=${clientId}`)).bills;
 
 /** Add items to the open new-bill panel: [product, qty]. */
 async function addItems(page: Page, items: [string, string][]) {
@@ -43,7 +43,7 @@ test("trade: bill at the group price, stock and dues, part and spread payments, 
   const temple = s0.groups.find((g) => g.name === "Temple counters")!;
   const rose = s0.products.find((p) => p.name === "Rosewater")!;
   const ganga = s0.products.find((p) => p.name === "Gangajal")!;
-  const supplier = (await (await r.get("/api/suppliers")).json()).suppliers[0];
+  const supplier = (await getJson(r, "/api/suppliers")).suppliers[0];
   const got = await r.post("/api/purchases/receipts", {
     data: { source: "vendor", supplierId: supplier.id, receivedOn: addDays(today, -60), invoiceNo: null, notes: "e2e", lines: [rose, ganga].map((p) => ({ itemId: p.id, qty: 20, rate: 60, expiryDate: null, lotNo: null })) },
   });
@@ -215,7 +215,7 @@ test("trade: a trader's own app: his menu only, temple screens send him home, hi
 });
 
 test("trade: Owner, Staff and Viewer; staff make bills but don't see profit or take money; the temple keeps its roles", async ({ page }) => {
-  const roleNames = async () => ((await (await page.request.get("/api/users")).json()).roles as { name: string }[]).map((r) => r.name).sort();
+  const roleNames = async () => ((await getJson(page.request, "/api/users")).roles as { name: string }[]).map((r) => r.name).sort();
   await actAs(page, "trader");
   expect(await roleNames()).toEqual(["Owner", "Staff", "Viewer"]);
 
@@ -245,13 +245,13 @@ test("trade: money spent: bottles come off the profit, stock bought on credit is
   const r = page.request;
   await actAs(page, "trader");
   const today = todayIST();
-  const expenses = async () => (await (await r.get("/api/bills/home")).json()).month.expenses as number;
-  const spend = async () => (await (await r.get("/api/spend")).json()) as { entries: { voucherNo: string; vendor: string | null; amount: number; fromStock: boolean; cancelled: boolean }[]; owed: { name: string; owed: number }[] };
+  const expenses = async () => (await getJson(r, "/api/bills/home")).month.expenses as number;
+  const spend = async () => (await getJson(r, "/api/spend")) as { entries: { voucherNo: string; vendor: string | null; amount: number; fromStock: boolean; cancelled: boolean }[]; owed: { name: string; owed: number }[] };
   const e0 = await expenses();
   // a vendor of its own, so other runs don't change what is owed
   const vendor = `E2E Bottles ${Math.random().toString(36).slice(2, 7)}`;
   expect((await r.post("/api/suppliers", { data: { name: vendor } })).ok()).toBe(true);
-  const supplierId = ((await (await r.get("/api/suppliers")).json()).suppliers as { id: number; name: string }[]).find((s) => s.name === vendor)!.id;
+  const supplierId = ((await getJson(r, "/api/suppliers")).suppliers as { id: number; name: string }[]).find((s) => s.name === vendor)!.id;
   const rose = (await setup(r)).products.find((p) => p.name === "Rosewater")!;
 
   // 200 bottles, paid in cash
@@ -303,4 +303,147 @@ test("trade: money spent: bottles come off the profit, stock bought on credit is
   await actAs(page, "shopstaff");
   expect((await r.get("/api/spend")).status()).toBe(403);
   expect((await r.post("/api/spend", { data: { date: today, category: "5901", amount: 1, paidBy: "cash" } })).status()).toBe(403);
+});
+
+test("trade: the past: an old balance, opening stock at cost, a bill dated last week, a part payment that clears the old balance first; profit counts only the new sale", async ({ page }) => {
+  const today = todayIST();
+  const lastWeek = addDays(today, -7);
+  const name = `E2E Old ${Math.random().toString(36).slice(2, 7)}`;
+  await actAs(page, "trader");
+  const r = page.request;
+  const month = lastWeek.slice(0, 7);
+  const profit = async () => {
+    const rows: { line: string; amount: number }[] = (await getJson(r, `/api/reports/trade-profit?kind=month&period=${month}`)).rows;
+    const v = (l: string) => rows.find((x) => x.line === l)!.amount;
+    return { sales: v("Sales"), cost: v("Cost of the goods sold") };
+  };
+
+  // the customer, through the screen
+  await page.goto("/bills?tab=customers");
+  await page.getByTestId("customer-new").click();
+  const cf = page.getByTestId("client-form");
+  await cf.locator('input[name="name"]').fill(name);
+  await cf.getByTestId("client-save").click();
+  const sheet = page.getByTestId("customer-sheet");
+  await expect(sheet).toContainText(name);
+
+  // "old 320": owed from the last order, no items; it is not a sale
+  const p0 = await profit();
+  await sheet.getByTestId("customer-old").click();
+  const ob = sheet.getByTestId("old-balance-form");
+  await ob.locator('input[name="amount"]').fill("320");
+  await ob.locator('input[name="asOn"]').fill(addDays(lastWeek, -1));
+  await ob.locator('input[name="note"]').fill("last order");
+  await ob.getByTestId("old-balance-save").click();
+  await expect(sheet.getByTestId("customer-balance")).toHaveText("₹320");
+  await expect(sheet.getByTestId("open-old")).toContainText("Old balance");
+  await expect(sheet.getByTestId("open-old")).toContainText("last order");
+  expect((await profit()).sales).toBe(p0.sales);
+  // how they paid before the app is not known: an old balance never lowers their grade
+  await expect(sheet.getByTestId("customer-credit")).not.toContainText("late");
+  // it goes into the books, so it is the owner's job
+  const clientId = Number(new URL(page.url()).searchParams.get("customer"));
+  await actAs(page, "shopstaff");
+  expect((await page.request.post(`/api/bills/customers/${clientId}/old-balance`, { data: { amount: 10, asOn: today, note: null } })).status()).toBe(403);
+  // and staff don't get the buttons: no old balance, no opening stock
+  await page.goto(`/bills?tab=customers&customer=${clientId}`);
+  await expect(sheet.getByTestId("customer-bill")).toBeVisible();
+  await expect(sheet.getByTestId("customer-old")).toHaveCount(0);
+  await page.goto("/inventory");
+  await expect(page.getByTestId("inv-tab-finished_good")).toBeVisible();
+  await expect(page.getByTestId("btn-opening")).toHaveCount(0);
+  await actAs(page, "trader");
+
+  // the stock he already had, at what it cost: 1000 dozen Gangajal at ₹60, dated before the bill
+  await page.goto("/inventory");
+  await page.getByTestId("btn-opening").click();
+  const of = page.getByTestId("opening-form");
+  await of.locator('input[name="date"]').fill(addDays(lastWeek, -1));
+  const row = of.getByTestId("opening-row-Gangajal");
+  await row.locator('input[name^="qty-"]').fill("1000");
+  // without what it cost, profit would be wrong: it asks for it
+  await expect(of.getByTestId("opening-save")).toHaveText("Add stock of 1 product");
+  await of.getByTestId("opening-save").click();
+  await expect(of.getByRole("alert")).toHaveText("Enter what one doz of Gangajal cost you");
+  await row.locator('input[name^="cost-"]').fill("60");
+  await expect(of.getByRole("alert")).toHaveCount(0);
+  await expect(of.getByTestId("opening-save")).toHaveText("Add stock of 1 product (worth ₹60,000)");
+  await of.getByTestId("opening-save").click();
+  await expect(page.getByText("Opening stock added: 1 product, worth ₹60,000 at cost.")).toBeVisible();
+  // stock already owned is neither a sale nor a cost
+  expect(await profit()).toEqual(p0);
+
+  // a typo (5 dozen Goupanchakam at 10) is taken back while none of it was used
+  const goupa = await onHand(r, "Goupanchakam");
+  await page.getByTestId("btn-opening").click();
+  await of.getByTestId("opening-row-Goupanchakam").locator('input[name^="qty-"]').fill("5");
+  await of.getByTestId("opening-row-Goupanchakam").locator('input[name^="cost-"]').fill("10");
+  await of.getByTestId("opening-save").click();
+  expect(await onHand(r, "Goupanchakam")).toBe(goupa + 5);
+  await page.getByTestId("btn-opening").click();
+  // newest first: the one just added is at the top
+  const typo = of.getByTestId("opening-past").locator("li").first();
+  await expect(typo).toContainText("Goupanchakam");
+  await expect(typo).toContainText("₹50");
+  page.once("dialog", (d) => void d.accept());
+  await typo.getByTestId("opening-undo").click();
+  await expect(page.getByText(/Opening stock OPN-.* taken back\./)).toBeVisible();
+  expect(await onHand(r, "Goupanchakam")).toBe(goupa);
+  expect(await profit()).toEqual(p0);
+
+  // the new order, dated last week: 10 dozen at 84
+  await page.goto("/bills?tab=bills");
+  await page.getByTestId("bills-new").click();
+  await page.getByTestId("customer-picker").locator('input[type="search"]').fill(name);
+  await page.getByTestId("customer-picker").getByRole("button", { name: new RegExp(name) }).click();
+  await addItems(page, [["Gangajal", "10"]]);
+  const nb = page.getByTestId("new-bill");
+  await nb.getByTestId("line-Gangajal").locator('input[name="rate"]').fill("84");
+  await nb.locator('input[name="billDate"]').fill(lastWeek);
+  await nb.getByTestId("bill-save").click();
+  const bill = page.getByTestId("bill-sheet");
+  await expect(bill.getByTestId("bill-balance")).toHaveText("₹840");
+  // the WhatsApp message adds it up his way: old + new
+  await page.evaluate(() => { (window as unknown as { open: (u: string) => void }).open = (u: string) => { (window as unknown as { sent: string }).sent = u; }; });
+  await bill.getByTestId("bill-whatsapp").click();
+  const sent = decodeURIComponent(await page.evaluate(() => (window as unknown as { sent: string }).sent));
+  expect(sent).toContain("320 + 840 = 1160 rs");
+
+  // only the new sale counts: sales +840, cost +600 (10 dozen at 60)
+  const p1 = await profit();
+  expect(p1.sales - p0.sales).toBe(840);
+  expect(p0.cost - p1.cost).toBe(600);
+
+  // he paid 1000 of 1160: the old 320 first, then 680 of the bill
+  await page.goto("/bills?tab=customers");
+  await page.getByTestId(`customer-row-${name}`).click();
+  await sheet.getByTestId("customer-money").click();
+  const rm = page.getByTestId("receive-money");
+  await expect(rm.getByTestId("receive-bills")).toContainText("Old balance");
+  await rm.locator('input[name="receiveAmount"]').fill("1000");
+  await expect(rm.getByTestId("receive-bills")).toContainText("+₹320");
+  await expect(rm.getByTestId("receive-bills")).toContainText("+₹680");
+  await rm.getByTestId("receive-save").click();
+  await expect(rm.getByRole("status")).toContainText("Old balance ₹320");
+  await rm.getByRole("button", { name: "Close" }).click();
+  await expect(sheet.getByTestId("customer-balance")).toHaveText("₹160");
+  await expect(sheet.getByTestId("open-old")).toHaveCount(0);
+  await expect(sheet.getByTestId("customer-open")).toContainText("₹680 of ₹840 paid");
+  await expect(sheet.getByTestId("customer-payments")).toContainText("for Old balance");
+  // only the bill was billed in the app; the old balance came from before
+  await expect(sheet).toContainText("Billed ₹840, received ₹1,000 in all");
+
+  // an old balance typed by mistake can be taken back while nothing was paid against it
+  await sheet.getByTestId("customer-old").click();
+  await ob.locator('input[name="amount"]').fill("50");
+  await ob.getByTestId("old-balance-save").click();
+  await expect(sheet.getByTestId("customer-balance")).toHaveText("₹210");
+  page.once("dialog", (d) => void d.accept());
+  await sheet.getByTestId("old-undo").click();
+  await expect(sheet.getByTestId("customer-balance")).toHaveText("₹160");
+
+  // a bill from before any stock says how to fix it
+  const res = await r.post("/api/bills", { data: { clientId: Number(new URL(page.url()).searchParams.get("customer")), billDate: addDays(today, -400), dueDate: null, notes: null, lines: [{ itemId: (await setup(r)).products.find((p) => p.name === "Gangajal")!.id, qty: 1, rate: 84 }] } });
+  expect(res.status()).toBe(422);
+  expect((await res.json()).message).toContain("Stock → Opening stock");
 });

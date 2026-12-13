@@ -3,8 +3,8 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Actor } from "@/modules/identity";
 import { amount, ApiError, assertNotFuture, day, getDb, nextDocNo, optionalText, type Executor, type Tx } from "@/modules/platform";
-import { r2 } from "@/modules/platform/client";
-import { partyFact, partyFacts, type PartyKind } from "@/modules/parties";
+import { addDays, r2 } from "@/modules/platform/client";
+import { clientsById, partyFact, partyFacts, type PartyKind } from "@/modules/parties";
 import { accountFacts, post, reverse, voucherNumbers } from "@/modules/finance";
 import { creditScore, type CreditScore } from "./credit";
 import { duePayments, duePromises, dues } from "./schema";
@@ -43,6 +43,9 @@ export const SettleInput = z.object({
   cashAccountId: z.number().int().positive(),
   instrumentRef: optionalText(60),
 });
+
+/** An old balance (entered as owed before the app), not a bill. */
+export const isOldBalance = (d: { docNo: string; billNo: string | null }) => d.billNo === null && d.docNo.startsWith("OB-");
 
 const PREFIX: Record<DueDirection, string> = { pay: "DP", receive: "DR" };
 const statusFor = (amt: number, paid: number): DueStatus => (paid <= 0 ? "open" : paid >= amt ? "settled" : "part_paid");
@@ -138,6 +141,46 @@ export async function trackReceivable(
   return { id: row.id, docNo };
 }
 
+export const OldBalanceInput = z.object({
+  /** the day it was owed by (usually the last order before the app) */
+  asOn: day,
+  amount,
+  note: optionalText(200),
+});
+
+/**
+ * What a customer already owed before the business used the app ("old 320"): owed from that day,
+ * paid off first (it is the oldest), and reminded like any bill. It was earned before, so it is
+ * not a sale now:  Dr customer  Cr Opening balance difference. Undone by cancelling the due.
+ * It is due like a bill of that day (the customer's credit days), and it never counts towards the
+ * customer's grade: how they paid before the app is not known.
+ */
+export async function recordOldBalance(tx: Tx, me: Actor, clientId: number, input: z.infer<typeof OldBalanceInput>): Promise<{ id: number; docNo: string }> {
+  assertNotFuture(input.asOn);
+  const p = await party(tx, me.orgId, "receive", clientId);
+  if (!p.active) throw new ApiError(422, "inactive_party", `${p.name} is not active`);
+  const creditDays = (await clientsById(tx, me.orgId, [clientId])).get(clientId)?.creditDays ?? 0;
+  const amt = r2(input.amount);
+  const docNo = await nextDocNo(tx, me.orgId, "OB", input.asOn);
+  const description = input.note ? `Old balance: ${input.note}` : "Old balance";
+  const voucherId = (
+    await post(tx, me, {
+      type: "journal",
+      date: input.asOn,
+      narration: `${description}, owed by ${p.name} before the app`,
+      source: "due",
+      sourceRef: docNo,
+      partyName: p.name,
+      lines: [{ key: "debtors", debit: amt, clientId: p.id }, { key: "opening_diff", credit: amt }],
+    })
+  ).id;
+  const [row] = await tx
+    .insert(dues)
+    .values({ orgId: me.orgId, direction: "receive", docNo, clientId: p.id, billNo: null, description, billDate: input.asOn, dueDate: addDays(input.asOn, creditDays), amount: String(amt), accountId: null, voucherId, createdBy: me.username, updatedBy: me.username })
+    .returning({ id: dues.id });
+  return { id: row.id, docNo };
+}
+
 /** The due of a customer bill (by the bill's number). */
 export async function dueForBill(db: Executor, orgId: number, billNo: string): Promise<{ id: number; status: DueStatus; paid: number } | null> {
   const [d] = await db.select().from(dues).where(and(eq(dues.orgId, orgId), eq(dues.sourceRef, billNo)));
@@ -185,24 +228,26 @@ export const CustomerPaymentInput = z.object({
  * oldest open bills first (a bill they promised for later is still paid in date order). Each part
  * is an ordinary receipt against its bill.
  */
-export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<typeof CustomerPaymentInput>): Promise<{ applied: { dueId: number; docNo: string; amount: number }[] }> {
+export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<typeof CustomerPaymentInput>): Promise<{ applied: { dueId: number; docNo: string; old: boolean; amount: number }[] }> {
   const open = await tx
     .select()
     .from(dues)
     .where(and(eq(dues.orgId, me.orgId), eq(dues.direction, "receive"), eq(dues.clientId, input.clientId), inArray(dues.status, ["open", "part_paid"])))
     .orderBy(asc(dues.billDate), asc(dues.id));
+  // what was owed before the app goes first, then the bills from the oldest
+  open.sort((a, b) => Number(isOldBalance(b)) - Number(isOldBalance(a)));
   const order = input.dueIds?.length ? input.dueIds.map((id) => open.find((d) => d.id === id) ?? null) : open;
   if (order.some((d) => d === null)) throw new ApiError(422, "bad_due", "One of the bills is not open for this customer");
   const owed = r2(order.reduce((s, d) => s + Number(d!.amount) - Number(d!.paid), 0));
   if (input.amount > owed + 0.001) throw new ApiError(422, "too_much", `The customer owes only ₹${owed}${input.dueIds?.length ? " on those bills" : ""}`);
   let left = r2(input.amount);
-  const applied: { dueId: number; docNo: string; amount: number }[] = [];
+  const applied: { dueId: number; docNo: string; old: boolean; amount: number }[] = [];
   for (const d of order) {
     if (left <= 0) break;
     const part = Math.min(left, r2(Number(d!.amount) - Number(d!.paid)));
     if (part <= 0) continue;
     await settleDue(tx, me, d!.id, { paidOn: input.paidOn, amount: part, cashAccountId: input.cashAccountId, instrumentRef: input.instrumentRef });
-    applied.push({ dueId: d!.id, docNo: d!.billNo ?? d!.docNo, amount: part });
+    applied.push({ dueId: d!.id, docNo: d!.billNo ?? d!.docNo, old: isOldBalance(d!), amount: part });
     left = r2(left - part);
   }
   return { applied };
@@ -242,7 +287,7 @@ export async function creditScores(orgId: number, today: string): Promise<Map<nu
       id,
       creditScore(
         {
-          bills: all.filter((d) => d.partyId === id && d.status !== "cancelled").map((d) => ({ billDate: d.billDate, dueDate: d.dueDate, promisedOn: d.promisedOn, amount: d.amount, balance: d.balance, payments: d.payments })),
+          bills: all.filter((d) => d.partyId === id && d.status !== "cancelled" && !isOldBalance(d)).map((d) => ({ billDate: d.billDate, dueDate: d.dueDate, promisedOn: d.promisedOn, amount: d.amount, balance: d.balance, payments: d.payments })),
           promises: promises.filter((p) => p.clientId === id).map((p) => ({ promisedOn: p.promisedOn, madeOn: p.madeOn, owedThen: Number(p.owedThen) })),
         },
         today,

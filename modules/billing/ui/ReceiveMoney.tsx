@@ -67,13 +67,13 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
     if (!(amt > 0) || amt > limit + 0.001) return setNote({ ok: false, text: tr("Enter an amount up to {amount}", { amount: rs(limit) }) });
     setBusy(true);
     try {
-      const r = await send<{ applied: { docNo: string; amount: number }[] }>(
+      const r = await send<{ applied: { docNo: string; old: boolean; amount: number }[] }>(
         `/api/bills/customers/${client.id}/receive`,
         "POST",
         { amount: amt, paidOn: f.paidOn, cashAccountId: Number(f.cashAccountId), instrumentRef: f.ref.trim() || null, dueIds: choose ? order.map((o) => o.dueId) : null },
         `Money from ${client.name}`,
       );
-      setNote({ ok: true, text: tr("Received {amount} from {name}: {bills}.", { amount: rs(amt), name: client.name, bills: (r?.applied ?? []).map((a) => `${a.docNo} ${rs(a.amount)}`).join(", ") }) });
+      setNote({ ok: true, text: tr("Received {amount} from {name}: {bills}.", { amount: rs(amt), name: client.name, bills: (r?.applied ?? []).map((a) => `${a.old ? tr("Old balance") : a.docNo} ${rs(a.amount)}`).join(", ") }) });
       setF({ ...f, amount: "", ref: "" });
       setPicked([]);
       await reload();
@@ -131,9 +131,9 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
                 return (
                   <li key={o.dueId}>
                     <label className={`flex items-center gap-3 px-3 py-2.5 ${choose ? "cursor-pointer hover:bg-neutral-50" : ""}`}>
-                      {choose && <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.includes(o.dueId)} onChange={(e) => setPicked(e.target.checked ? [...picked, o.dueId] : picked.filter((x) => x !== o.dueId))} aria-label={o.billNo} />}
+                      {choose && <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.includes(o.dueId)} onChange={(e) => setPicked(e.target.checked ? [...picked, o.dueId] : picked.filter((x) => x !== o.dueId))} aria-label={o.old ? tr("Old balance") : o.billNo} />}
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-medium">{o.billNo}</span>
+                        <span className="block text-sm font-medium">{o.old ? tr("Old balance") : o.billNo}</span>
                         <span className="block text-xs text-neutral-500">{formatDayShort(o.billDate, locale)} · {tr("balance {amount}", { amount: rs(o.balance) })}</span>
                       </span>
                       {part > 0 && <span className="shrink-0 text-sm font-semibold tabular-nums text-emerald-800">+{rs(part)}</span>}

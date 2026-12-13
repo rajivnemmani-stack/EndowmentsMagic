@@ -65,12 +65,15 @@ export const ItemCombobox = forwardRef<ItemComboboxHandle, Props>(function ItemC
         disabled={disabled}
         value={display}
         onChange={(e) => {
+          clearTimeout(blurTimer.current); // typing again: an earlier "close on blur" must not shut the list
           setQuery(e.target.value);
           setActive(0);
           setOpen(true);
           if (selected) onSelect(null);
         }}
         onFocus={(e) => {
+          // back in the box (e.g. right after adding a row): cancel the close that the last blur scheduled
+          clearTimeout(blurTimer.current);
           e.target.select();
           if (!selected) setOpen(true);
         }}

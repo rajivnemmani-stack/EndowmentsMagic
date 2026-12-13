@@ -180,6 +180,7 @@ export const common: Dictionary = {
   "Worth (at cost)": "విలువ (కొన్న ధరకు)",
   "All stock": "మొత్తం నిల్వ",
   "Report": "నివేదిక",
+  "That is more than the bills you ticked ({amount}). Enter up to {amount}, or tick more bills.": "మీరు ఎంచుకున్న బిల్లుల కంటే ({amount}) ఎక్కువ. {amount} వరకు నమోదు చేయండి, లేదా మరిన్ని బిల్లులు ఎంచుకోండి.",
   "Pick a purchase on the left, or add stock you bought.": "ఎడమ వైపు ఒక కొనుగోలు ఎంచుకోండి, లేదా కొన్న సరుకు చేర్చండి.",
   "Enter the vendor's name": "సరఫరాదారు పేరు ఇవ్వండి",
   "The new vendor is waiting for approval. Add the stock once it is approved.": "కొత్త సరఫరాదారు ఆమోదం కోసం వేచి ఉన్నారు. ఆమోదం వచ్చాక సరుకు చేర్చండి.",

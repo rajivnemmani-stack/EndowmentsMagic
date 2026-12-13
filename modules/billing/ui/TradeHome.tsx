@@ -75,15 +75,22 @@ export function TradeHome({ nav, setup }: { nav: Nav; setup: Setup | null }) {
               </span>
             )}
           </button>
-          {data.owedToVendors > 0 && (
-            <Link href="/spent" data-testid="home-vendors-owed" className="flex w-full items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white px-4 py-3 text-left hover:bg-neutral-50">
-              <span>
-                <span className="block text-sm text-neutral-600">{tr("You owe vendors")}</span>
-                <span className="block text-2xl font-semibold tabular-nums">{rs(data.owedToVendors)}</span>
-              </span>
-              <span className="text-sm text-neutral-500">{tr("for stock on credit")}</span>
-            </Link>
-          )}
+          {data.owedToVendors > 0 && (() => {
+            const inner = (
+              <>
+                <span>
+                  <span className="block text-sm text-neutral-600">{tr("You owe vendors")}</span>
+                  <span className="block text-2xl font-semibold tabular-nums">{rs(data.owedToVendors)}</span>
+                </span>
+                <span className="text-sm text-neutral-500">{tr("for stock on credit")}</span>
+              </>
+            );
+            const box = "flex w-full items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white px-4 py-3 text-left";
+            // a link only for those who can open Money spent
+            return can("accounts.view")
+              ? <Link href="/spent" data-testid="home-vendors-owed" className={`${box} hover:bg-neutral-50`}>{inner}</Link>
+              : <div data-testid="home-vendors-owed" className={box}>{inner}</div>;
+          })()}
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">

@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { addDays, errorText, formatDay, itemNames, QueuedOffline, Rich, send, todayIST, useDraft, useI18n, useJson, type Vars, whatsappText } from "@/modules/platform/client";
+import { addDays, errorText, formatDay, itemNames, QueuedOffline, Rich, send, sendNow, sentForApproval, todayIST, useDraft, useI18n, useJson, type Vars, whatsappText } from "@/modules/platform/client";
 import { useSession } from "@/modules/identity/client";
 import type { GrnDTO, PoDTO } from "../types";
 import type { ItemDTO } from "@/modules/catalog/client";
@@ -206,14 +206,19 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
     if (mode === "vendor" && addingVendor) {
       setBusy(true);
       try {
-        const made = await send<{ supplier?: { id: number } }>("/api/suppliers", "POST", { name: nv.name.trim(), phone: nv.phone.trim() || null, active: true }, "New vendor");
-        if (!made.supplier) throw new Error(tr("The new vendor is waiting for approval. Add the stock once it is approved."));
+        // straight to the server, never the offline queue: a retry must not make the vendor twice
+        const made = await sendNow<{ supplier?: { id: number } }>("/api/suppliers", "POST", { name: nv.name.trim(), phone: nv.phone.trim() || null, active: true });
+        if (!made.supplier) throw new Error("approval");
         supplierId = made.supplier.id;
         setF({ ...f, supplierId });
         setNewVendor(null);
         await ctx.reload();
       } catch (e2) {
         setBusy(false);
+        if (sentForApproval(e2) || (e2 instanceof Error && e2.message === "approval")) {
+          setNewVendor(null);
+          return setErr(tr("The new vendor is waiting for approval. Add the stock once it is approved."));
+        }
         return setErr(tr(errorText(e2)));
       }
     }

@@ -57,3 +57,17 @@ describe("Telugu", () => {
     expect(translate(undefined, "{n} items", { n: 2 })).toBe("2 items");
   });
 });
+
+describe("Telugu stock messages", () => {
+  it("translates a not-enough-stock message sentence by sentence", () => {
+    const en = "Only 976 pcs of Rose water 500 ml in stock on 10 Dec (the bill has 2000). No Camphor in stock on 10 Dec. If you already had it on 10 Dec, add it under Stock → Opening stock, dated 10 Dec or earlier. Lower the quantity, or first add what you bought under Purchases → Stock bought.";
+    const out = translate(te, en);
+    expect(out).not.toMatch(/Only|in stock|Lower the quantity|Opening stock/);
+    expect(out).toContain("Rose water 500 ml");
+    expect(out).toContain("976");
+    expect(out).toContain("2000");
+  });
+  it("translates the close-day hint after a shortage", () => {
+    expect(translate(te, "Only 3 kg of Rice in stock (needed 5). Record the production first, then close the day.")).not.toMatch(/Only|Record the production/);
+  });
+});

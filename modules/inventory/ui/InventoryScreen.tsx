@@ -85,10 +85,12 @@ function Inventory() {
   };
 
   // a trader whose goods don't expire: no expiry columns, batches or Expired tab, just how much and its worth
-  const plain = trade && !!data && expired.length === 0
+  const plain = trade && !!data && version > 0 && expired.length === 0
     && !data.items.some((i) => i.itemType === "finished_good" && i.shelfLifeDays !== null)
     && !(stock.finished_good ?? []).some((r) => r.nextExpiry !== null);
   const shownTabs = plain ? tabs.filter((t) => t.key !== "expired") : tabs;
+  // the last expired lot written off: the Expired tab goes, so go back to the stock
+  if (plain && tab === "expired") setTab("finished_good");
   const isItemTab = tab !== "expired" && tab !== "history";
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-neutral-50">

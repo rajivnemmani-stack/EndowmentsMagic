@@ -118,28 +118,32 @@ const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("e
 
 /**
  * "Only 976 pcs of Rose water 500 ml in stock (the bill has 2000)." For a bill it also says how to
- * fix it: stock that came in after the bill's date means opening stock is missing; otherwise it
- * simply isn't there.
+ * fix it, product by product: stock that came in after the bill's date means opening stock is
+ * missing; otherwise it simply isn't there. One sentence per part, so each can be translated.
  */
 async function shortageError(db: Executor, orgId: number, short: { itemId: number; wanted: number; available: number }[], hint: string | "bill", date: string) {
   const facts = new Map((await itemFacts(db, orgId, { ids: short.map((s) => s.itemId) })).map((f) => [f.id, f]));
-  const today = todayIST();
-  const on = date < today ? ` on ${dayLabel(date)}` : "";
-  const doc = hint === "bill" ? "the bill" : "this";
+  const bill = hint === "bill";
+  const past = date < todayIST();
+  const day = dayLabel(date);
   const lines = short.map((s) => {
     const f = facts.get(s.itemId);
-    return s.available > 0
-      ? `Only ${formatQty(s.available)} ${f?.unit ?? ""} of ${f?.name} in stock${on} (${doc} has ${formatQty(s.wanted)}).`
-      : `No ${f?.name} in stock${on}.`;
+    const name = f?.name ?? "";
+    if (s.available <= 0) return past ? `No ${name} in stock on ${day}.` : `No ${name} in stock.`;
+    const has = `${formatQty(s.available)} ${f?.unit ?? ""}`;
+    const want = formatQty(s.wanted);
+    if (bill) return past ? `Only ${has} of ${name} in stock on ${day} (the bill has ${want}).` : `Only ${has} of ${name} in stock (the bill has ${want}).`;
+    return past ? `Only ${has} of ${name} in stock on ${day} (needed ${want}).` : `Only ${has} of ${name} in stock (needed ${want}).`;
   });
-  let tip = hint === "bill" ? "" : hint;
-  if (hint === "bill") {
-    const now = date < today ? await allocate(db, orgId, short.map((s) => ({ itemId: s.itemId, qty: s.wanted })), today) : [];
-    tip = now.some((n) => n.available >= n.wanted)
-      ? `If you already had it on ${dayLabel(date)}, add it under Stock → Opening stock, dated ${dayLabel(date)} or earlier.`
-      : "Lower the quantity, or first add what you bought under Purchases → Stock bought.";
-  }
-  return new ApiError(422, "shortage", [...lines, tip].filter(Boolean).join(" "));
+  const tips: string[] = [];
+  if (bill) {
+    // which of them are here today: for those, the stock he had back then was never entered
+    const now = past ? await allocate(db, orgId, short.map((s) => ({ itemId: s.itemId, qty: s.wanted })), todayIST()) : [];
+    const cameLater = short.filter((s) => now.find((n) => n.itemId === s.itemId && n.available >= n.wanted));
+    if (cameLater.length) tips.push(`If you already had it on ${day}, add it under Stock → Opening stock, dated ${day} or earlier.`);
+    if (cameLater.length < short.length) tips.push("Lower the quantity, or first add what you bought under Purchases → Stock bought.");
+  } else if (hint) tips.push(hint);
+  return new ApiError(422, "shortage", [...lines, ...tips].join(" "));
 }
 
 const formatQty = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });

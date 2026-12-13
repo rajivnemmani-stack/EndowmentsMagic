@@ -65,7 +65,7 @@ function Reports() {
         </aside>
         <main className="min-w-0 flex-1 overflow-auto p-3 sm:p-6 print:overflow-visible print:p-0">
           {/* on a phone the list of reports is a dropdown */}
-          <select value={key} onChange={(e) => setKey(e.target.value)} className="mb-3 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 font-medium md:hidden print:hidden" aria-label={tr("Report")} data-testid="report-pick">
+          <select value={key ?? ""} onChange={(e) => setKey(e.target.value)} className="mb-3 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 font-medium md:hidden print:hidden" aria-label={tr("Report")} data-testid="report-pick">
             {groups.map((g) => (
               <optgroup key={g} label={tr(g)}>
                 {catalogue.filter((c) => c.group === g).map((c) => <option key={c.key} value={c.key}>{tr(c.title)}</option>)}

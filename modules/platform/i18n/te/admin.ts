@@ -224,4 +224,5 @@ export const admin: Dictionary = {
   "Sees everything, including reports and profit, and changes nothing (for an accountant)": "నివేదికలు, లాభంతో సహా అన్నీ చూస్తారు, ఏమీ మార్చలేరు (అకౌంటెంట్ కోసం)",
   "Adds a person to {name}. They will see this business's data, as far as their role allows.": "{name} లో ఒక వ్యక్తిని చేరుస్తుంది. వారి పాత్ర అనుమతించినంత వరకు ఈ వ్యాపారం వివరాలు వారికి కనిపిస్తాయి.",
   "For someone with a business of their own, use {link} instead.": "సొంత వ్యాపారం ఉన్నవారి కోసం, బదులుగా {link} వాడండి.",
+  "Your access was removed. Ask the owner of the business to add you again.": "మీ అనుమతి తీసివేయబడింది. మిమ్మల్ని మళ్లీ చేర్చమని వ్యాపార యజమానిని అడగండి.",
 };

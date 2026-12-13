@@ -211,7 +211,7 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
         </div>
         {!user && me && (
           <div className="space-y-1 rounded-md bg-orange-50 px-3 py-2 text-sm text-orange-900" data-testid="user-form-where">
-            <p>{fillNodes(tr("Adds a person to {name}. They will see this business's data, as far as their role allows."), { name: <b>{me.entity.name}</b> })}</p>
+            <p>{fillNodes(tr("Adds a person to {name}. They will see this business's data, as far as their role allows."), { name: <b>{tr(me.entity.name)}</b> })}</p>
             {me.isPlatformAdmin && (
               <p>{fillNodes(tr("For someone with a business of their own, use {link} instead."), { link: <Link href="/platform" className="font-semibold underline">{tr("+ New business")}</Link> })}</p>
             )}

@@ -203,3 +203,30 @@ test("users: a new person is added to the business on screen, as Staff unless ch
   await expect(where).toContainText("Adds a person to Sri Demo Devasthanam");
   await expect(where.getByRole("link", { name: "+ New business" })).toHaveAttribute("href", "/platform");
 });
+
+test("users: someone the owner removed is told so when they sign in with the right password", async ({ page, browser, baseURL }) => {
+  const username = `gone${rnd()}`;
+  await actAs(page, "trader");
+  await page.goto("/users");
+  await page.getByTestId("new-user").click();
+  const form = page.getByTestId("user-form");
+  await form.locator('input[name="displayName"]').fill("Helper");
+  await form.locator('input[name="username"]').fill(username);
+  await form.locator('input[name="password"]').fill("helper1234");
+  await form.getByRole("button", { name: "Create user" }).click();
+  await expect(page.getByTestId(`user-row-${username}`)).toContainText("Staff");
+  // the owner unticks "Can work in this business"
+  await page.getByTestId(`user-row-${username}`).click();
+  await form.locator('input[name="active"]').uncheck();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId(`user-row-${username}`)).toContainText("No access here");
+
+  const ctx = await browser.newContext({ baseURL });
+  const them = await ctx.newPage();
+  await them.goto("/login");
+  await them.locator('input[autocomplete="username"]').fill(username);
+  await them.locator('input[autocomplete="current-password"]').fill("helper1234");
+  await them.getByTestId("login-form").getByRole("button", { name: "Sign in" }).click();
+  await expect(them.getByTestId("login-form").getByRole("alert")).toHaveText("Your access was removed. Ask the owner of the business to add you again.");
+  await ctx.close();
+});

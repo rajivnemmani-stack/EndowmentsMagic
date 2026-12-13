@@ -313,6 +313,10 @@ export async function login(username: string, password: string, userAgent: strin
     throw wrong;
   }
   if (!u.active) throw new ApiError(403, "inactive", "This account is deactivated. Contact your administrator.");
+  // the right password, but no business to work in any more (the owner removed them): say so, rather
+  // than signing in to nothing and landing back on this screen without a word
+  const [access] = await db.select({ id: userAccess.id }).from(userAccess).where(and(eq(userAccess.userId, u.id), eq(userAccess.active, true))).limit(1);
+  if (!access) throw new ApiError(403, "no_access", "Your access was removed. Ask the owner of the business to add you again.");
   await db.update(users).set({ failedLogins: 0, lockedUntil: null, lastLoginAt: sql`now()` }).where(eq(users.id, u.id));
   await startSession(u.id, userAgent);
 }

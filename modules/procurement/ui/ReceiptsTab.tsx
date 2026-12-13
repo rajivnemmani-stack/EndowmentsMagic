@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { addDays, errorText, formatDay, itemNames, QueuedOffline, Rich, send, todayIST, useDraft, useI18n, useJson, type Vars, whatsappText } from "@/modules/platform/client";
+import { addDays, errorText, formatDay, itemNames, QueuedOffline, Rich, send, sendNow, sentForApproval, todayIST, useDraft, useI18n, useJson, type Vars, whatsappText } from "@/modules/platform/client";
 import { useSession } from "@/modules/identity/client";
 import type { GrnDTO, PoDTO } from "../types";
 import type { ItemDTO } from "@/modules/catalog/client";
@@ -31,7 +31,8 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
 
   return (
     <div className="flex h-full min-h-0">
-      <section className="flex w-[28rem] shrink-0 flex-col border-r border-neutral-200 bg-white">
+      {/* on a phone: the list, or the open one (with a way back), not both side by side */}
+      <section className={`${creating || open ? "hidden md:flex" : "flex"} w-full shrink-0 flex-col border-r border-neutral-200 bg-white md:w-[28rem]`}>
         <div className="border-b border-neutral-200 p-3">
           {can("purchases.receive") && (
             <button type="button" onClick={() => { setCreating(true); setMode(trade ? "vendor" : null); go("receipts"); }} className="w-full rounded-md bg-brand px-4 py-2.5 text-base font-semibold text-white" data-testid="mr-new">
@@ -61,17 +62,20 @@ export function ReceiptsTab({ ctx, openId, receivePo }: { ctx: Ctx; openId: numb
           })}
         </ul>
       </section>
-      <div className="min-w-0 flex-1 overflow-auto">
+      <div className={`${creating || open ? "block" : "hidden md:block"} min-w-0 flex-1 overflow-auto`}>
+        {!creating && open && (
+          <button type="button" onClick={() => go("receipts")} className="px-4 pt-3 text-sm text-neutral-500 hover:underline md:hidden">{tr("← back")}</button>
+        )}
         {creating ? (
           mode === null ? (
             <ChooseMode onPick={setMode} trade={trade} />
           ) : (
-            <ReceiptForm key={mode + (receivePo ?? "")} ctx={ctx} mode={mode} receivePo={receivePo} onBack={() => setMode(null)} onSaved={saved} />
+            <ReceiptForm key={mode + (receivePo ?? "")} ctx={ctx} mode={mode} receivePo={receivePo} onBack={() => (trade ? setCreating(false) : setMode(null))} onSaved={saved} />
           )
         ) : open ? (
           <ReceiptDetail ctx={ctx} grn={open} />
         ) : (
-          <p className="p-10 text-center text-neutral-500">{tr("Pick a receipt on the left, or record new material.")}</p>
+          <p className="p-10 text-center text-neutral-500">{trade ? tr("Pick a purchase on the left, or add stock you bought.") : tr("Pick a receipt on the left, or record new material.")}</p>
         )}
       </div>
     </div>
@@ -127,6 +131,13 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
   const [donors, setDonors] = useState<{ name: string; phone: string | null; address: string | null; pan: string | null }[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { can } = useSession();
+  const vendors = data.suppliers.filter((s) => s.active);
+  // a new shop has no vendors yet: add one right here instead of a trip to Vendors
+  const canAddVendor = ctx.trade && mode === "vendor" && can("purchases.edit");
+  const [newVendor, setNewVendor] = useState<{ name: string; phone: string } | null>(null);
+  const addingVendor = canAddVendor && (newVendor !== null || vendors.length === 0);
+  const nv = newVendor ?? { name: "", phone: "" };
 
   const fillFromPo = useCallback((po: PoDTO) => {
     setF((cur) => ({
@@ -178,23 +189,46 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
     setF({ ...f, donor: known && !f.donor.name ? { name: known.name, phone, address: known.address ?? "", pan: known.pan ?? "" } : { ...f.donor, phone } });
   };
   const total = f.lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
+  // a trader's goods that don't expire need no use-by date
+  const showExpiry = !ctx.trade || f.lines.some((l) => itemsById.get(l.itemId)?.shelfLifeDays != null);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setErr(null);
     const lines = f.lines.filter((l) => Number(l.qty) > 0);
     if (mode === "po" && !f.poId) return setErr(tr("Pick the purchase order"));
-    if (mode === "vendor" && !f.supplierId) return setErr(tr("Pick the vendor"));
+    if (mode === "vendor" && addingVendor && !nv.name.trim()) return setErr(tr("Enter the vendor's name"));
+    if (mode === "vendor" && !addingVendor && !f.supplierId) return setErr(tr("Pick the vendor"));
     if (mode === "donor" && !f.donor.name.trim()) return setErr(tr("Enter the donor's name"));
     if (!lines.length) return setErr(tr("Enter the quantity received for at least one item"));
     const base = { receivedOn: f.receivedOn, invoiceNo: f.invoiceNo || null, notes: f.notes || null };
+    let supplierId = f.supplierId;
+    if (mode === "vendor" && addingVendor) {
+      setBusy(true);
+      try {
+        // straight to the server, never the offline queue: a retry must not make the vendor twice
+        const made = await sendNow<{ supplier?: { id: number } }>("/api/suppliers", "POST", { name: nv.name.trim(), phone: nv.phone.trim() || null, active: true });
+        if (!made.supplier) throw new Error("approval");
+        supplierId = made.supplier.id;
+        setF({ ...f, supplierId });
+        setNewVendor(null);
+        await ctx.reload();
+      } catch (e2) {
+        setBusy(false);
+        if (sentForApproval(e2) || (e2 instanceof Error && e2.message === "approval")) {
+          setNewVendor(null);
+          return setErr(tr("The new vendor is waiting for approval. Add the stock once it is approved."));
+        }
+        return setErr(tr(errorText(e2)));
+      }
+    }
     const body =
       mode === "po"
         ? { ...base, poId: f.poId, lines: f.lines.map((l) => ({ poLineId: l.poLineId!, qty: Number(l.qty) || 0, rate: l.rate === "" ? null : Number(l.rate), expiryDate: l.expiryDate || null })) }
         : {
             ...base,
             source: mode,
-            supplierId: mode === "vendor" ? f.supplierId : null,
+            supplierId: mode === "vendor" ? supplierId : null,
             paid: mode === "vendor" && ctx.trade && (f.paid ?? "cash") !== "credit" ? (f.paid ?? "cash") : null,
             donor: mode === "donor" ? { name: f.donor.name, phone: f.donor.phone || null, address: f.donor.address || null, pan: f.donor.pan || null } : null,
             lines: lines.map((l) => ({ itemId: l.itemId, qty: Number(l.qty), rate: l.rate === "" ? null : Number(l.rate), expiryDate: l.expiryDate || null })),
@@ -203,7 +237,7 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
     try {
       const r = await send<{ id: number; grnNo: string }>("/api/purchases/receipts", "POST", body, mode === "donor" ? `Donation from ${f.donor.name}` : "Material receipt");
       clear();
-      toast(tr("✓ {no} saved — stock added to inventory.", { no: r.grnNo }));
+      toast(ctx.trade ? tr("✓ {no} saved. The stock is added.", { no: r.grnNo }) : tr("✓ {no} saved — stock added to inventory.", { no: r.grnNo }));
       await onSaved(r.id);
     } catch (e2) {
       if (e2 instanceof QueuedOffline) {
@@ -237,10 +271,19 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
         )}
         {mode === "vendor" && (
           <label className="block text-sm sm:col-span-2"><span className="mb-1 block font-medium">{tr("Vendor *")}</span>
-            <select value={f.supplierId || ""} onChange={(e) => setF({ ...f, supplierId: Number(e.target.value) })} className={field} data-testid="mr-vendor">
-              <option value="">{tr("Choose…")}</option>
-              {data.suppliers.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
+            {addingVendor ? (
+              <span className="flex gap-2">
+                <input value={nv.name} onChange={(e) => setNewVendor({ ...nv, name: e.target.value })} className={field} name="vendorName" placeholder={tr("New vendor's name")} aria-label={tr("New vendor's name")} data-testid="mr-new-vendor-name" />
+                <input value={nv.phone} onChange={(e) => setNewVendor({ ...nv, phone: e.target.value })} inputMode="tel" className={`${field} max-w-40`} name="vendorPhone" placeholder={tr("Mobile (optional)")} aria-label={tr("New vendor's mobile")} />
+                {vendors.length > 0 && <button type="button" onClick={() => setNewVendor(null)} className="shrink-0 text-sm text-neutral-500 underline">{tr("Cancel")}</button>}
+              </span>
+            ) : (
+              <select value={f.supplierId || ""} onChange={(e) => (e.target.value === "new" ? setNewVendor({ name: "", phone: "" }) : setF({ ...f, supplierId: Number(e.target.value) }))} className={field} data-testid="mr-vendor">
+                <option value="">{tr("Choose…")}</option>
+                {vendors.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                {canAddVendor && <option value="new">{tr("+ New vendor…")}</option>}
+              </select>
+            )}
           </label>
         )}
         {mode === "donor" && (
@@ -297,7 +340,7 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
               {mode === "po" && <th className="w-28 text-right">{tr("Still due")}</th>}
               <th className="w-40 text-right">{tr("Received")}</th>
               <th className="w-32 text-right">{mode === "donor" ? tr("Est. value/unit ₹") : tr("Rate ₹")}</th>
-              <th className="w-40 pl-3">{tr("Use-by date")}</th>
+              {showExpiry && <th className="w-40 pl-3">{tr("Use-by date")}</th>}
               <th className="w-8" />
             </tr>
           </thead>
@@ -314,16 +357,16 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
                       className={`tabular w-24 rounded border px-2 py-1 text-right ${short ? "border-amber-400 bg-amber-50" : "border-neutral-300"}`} /> <span className="text-xs text-neutral-500">{unitLabel(it.unit)}</span>
                   </td>
                   <td className="text-right"><input value={l.rate} onChange={(e) => upd(i, { rate: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" placeholder={mode === "donor" ? tr("optional") : ""} className="tabular w-24 rounded border border-neutral-300 px-2 py-1 text-right" aria-label={tr("Rate of {item}", { item: itemNames(it, lang).primary })} /></td>
-                  <td className="pl-3">
+                  {showExpiry && <td className="pl-3">
                     <input type="date" min={f.receivedOn} value={l.expiryDate} onChange={(e) => upd(i, { expiryDate: e.target.value })} className="rounded border border-neutral-300 px-1 py-1 text-xs" aria-label={tr("Use-by date of {item}", { item: itemNames(it, lang).primary })} title={autoExpiry(it, f.receivedOn, tr, locale)} />
                     {!l.expiryDate && <div className="text-[11px] text-neutral-400">{autoExpiry(it, f.receivedOn, tr, locale)}</div>}
-                  </td>
+                  </td>}
                   <td className="text-right">{mode !== "po" && <button type="button" onClick={() => setF({ ...f, lines: f.lines.filter((_, k) => k !== i) })} aria-label={tr("Remove {name}", { name: itemNames(it, lang).primary })} className="px-2 text-neutral-400 hover:text-red-600">✕</button>}</td>
                 </tr>
               );
             })}
           </tbody>
-          {total > 0 && <tfoot><tr><td colSpan={mode === "po" ? 3 : 2} className="pt-2 text-right font-semibold">{mode === "donor" ? tr("Estimated value") : tr("Total")}</td><td className="tabular pt-2 text-right font-semibold">{rupees(total)}</td><td colSpan={2} /></tr></tfoot>}
+          {total > 0 && <tfoot><tr><td colSpan={mode === "po" ? 3 : 2} className="pt-2 text-right font-semibold">{mode === "donor" ? tr("Estimated value") : tr("Total")}</td><td className="tabular pt-2 text-right font-semibold">{rupees(total)}</td><td colSpan={showExpiry ? 2 : 1} /></tr></tfoot>}
         </table>
       )}
       {mode !== "po" && (
@@ -331,13 +374,13 @@ function ReceiptForm({ ctx, mode, receivePo, onBack, onSaved }: { ctx: Ctx; mode
           <option value="">{tr("+ Add an item…")}</option>
           {(["raw_material", "packing_material", "finished_good"] as const).map((t) => {
             const opts = pickable.filter((i) => i.itemType === t);
-            return opts.length ? <optgroup key={t} label={t === "raw_material" ? tr("Raw materials") : t === "packing_material" ? tr("Packing materials") : tr("Finished goods")}>{opts.map((i) => <option key={i.id} value={i.id}>{itemNames(i, lang).primary} ({unitLabel(i.unit)})</option>)}</optgroup> : null;
+            return opts.length ? <optgroup key={t} label={t === "raw_material" ? tr("Raw materials") : t === "packing_material" ? tr("Packing materials") : ctx.trade ? tr("Products") : tr("Finished goods")}>{opts.map((i) => <option key={i.id} value={i.id}>{itemNames(i, lang).primary} ({unitLabel(i.unit)})</option>)}</optgroup> : null;
           })}
         </select>
       )}
       <input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder={mode === "donor" ? tr("Purpose / occasion (optional), e.g. for Annadanam") : tr("Note (optional)")} className={field} />
       {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
-      <button type="submit" disabled={busy} className="rounded-md bg-brand px-6 py-2.5 text-base font-semibold text-white disabled:opacity-50" data-testid="mr-save">{tr("Save receipt & add to stock")}</button>
+      <button type="submit" disabled={busy} className="rounded-md bg-brand px-6 py-2.5 text-base font-semibold text-white disabled:opacity-50" data-testid="mr-save">{ctx.trade ? tr("Save and add to stock") : tr("Save receipt & add to stock")}</button>
     </form>
   );
 }
@@ -356,7 +399,7 @@ function ReceiptDetail({ ctx, grn }: { ctx: Ctx; grn: GrnDTO }) {
   return (
     <div className="p-4">
       <div className="mb-4 flex flex-wrap gap-2">
-        <button type="button" onClick={() => whatsappText(receiptText(grn, data.org, supplier, itemsById, i18n), phone ?? undefined)} className="rounded-md bg-[#25D366] px-4 py-2 font-semibold text-white" data-testid="mr-whatsapp">
+        <button type="button" onClick={() => whatsappText(receiptText(grn, data.org, supplier, itemsById, i18n, ctx.trade), phone ?? undefined)} className="rounded-md bg-[#25D366] px-4 py-2 font-semibold text-white" data-testid="mr-whatsapp">
           {grn.source === "donor" ? tr("WhatsApp thank-you to donor") : tr("WhatsApp to vendor")}
         </button>
         <a href={`/purchases/print/receipt/${grn.id}`} target="_blank" rel="noopener" className={btn}>{tr("🖨 Print")}</a>

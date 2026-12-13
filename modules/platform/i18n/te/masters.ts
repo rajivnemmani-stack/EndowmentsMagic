@@ -110,6 +110,11 @@ export const masters: Dictionary = {
   "Add storage {code}": "నిల్వ స్థలం {code} జోడించు",
   // ---- preset data names ----
   "Pieces": "సంఖ్య",
+  // unit codes after a number ("24 pcs"), for businesses set up before their units had local names
+  "pcs": "పీసులు",
+  "ltr": "లీటర్లు",
+  "kg": "కిలో",
+  "doz": "డజను",
   "Kilograms": "కిలోగ్రాములు",
   "Litres": "లీటర్లు",
   "Boxes": "పెట్టెలు",

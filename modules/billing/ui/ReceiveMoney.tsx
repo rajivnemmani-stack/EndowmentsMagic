@@ -143,8 +143,11 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
               })}
             </ul>
           </fieldset>
-          <button type="submit" disabled={busy} className={`${moneyBtn} w-full py-3 text-base`} data-testid="receive-save">
-            {amt > 0 ? tr("Save {amount} received", { amount: rs(amt) }) : tr("Save")}
+          {amt > limit + 0.001 && limit > 0 && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="receive-too-much">{choose ? tr("That is more than the bills you ticked ({amount}). Enter up to {amount}, or tick more bills.", { amount: rs(limit) }) : tr("That is more than they owe ({amount}). Enter up to {amount}.", { amount: rs(limit) })}</p>
+          )}
+          <button type="submit" disabled={busy || (amt > limit + 0.001 && limit > 0)} className={`${moneyBtn} w-full py-3 text-base disabled:opacity-50`} data-testid="receive-save">
+            {amt > 0 && amt <= limit + 0.001 ? tr("Save {amount} received", { amount: rs(amt) }) : tr("Save")}
           </button>
         </>
       )}

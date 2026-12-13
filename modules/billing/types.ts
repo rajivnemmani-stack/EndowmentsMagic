@@ -97,6 +97,8 @@ export interface TradeHomeDTO {
   lowStock: StockAlertDTO[];
   /** false: cost, profit and stock value are left out (zero) for this person */
   seesProfit: boolean;
+  /** what is still owed to vendors for stock bought on credit (0 when not shown) */
+  owedToVendors: number;
 }
 
 /** A customer with what they owe today. */

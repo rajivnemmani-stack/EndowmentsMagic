@@ -35,7 +35,7 @@ export function VendorsTab({ ctx }: { ctx: VendorsData }) {
         <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full border-separate border-spacing-0 text-sm" data-testid="vendors-table">
             <thead className="sticky top-0 bg-neutral-100 text-left text-xs uppercase tracking-wide text-neutral-600">
-              <tr>{[msg("Vendor"), msg("Contact"), msg("Mobile / WhatsApp"), msg("Usually supplies"), msg("Status")].map((h) => <th key={h} className="border-b border-neutral-200 px-3 py-2">{tr(h)}</th>)}</tr>
+              <tr>{[msg("Vendor"), msg("Contact"), msg("Mobile / WhatsApp"), msg("Usually supplies"), msg("Status")].map((h, i) => <th key={h} className={`border-b border-neutral-200 px-3 py-2 ${i === 1 || i === 3 ? "hidden sm:table-cell" : ""}`}>{tr(h)}</th>)}</tr>
             </thead>
             <tbody>
               {shown.map((s) => {
@@ -43,9 +43,9 @@ export function VendorsTab({ ctx }: { ctx: VendorsData }) {
                 return (
                   <tr key={s.id} onClick={() => setEditing(s.id)} className={`cursor-pointer ${editing === s.id ? "bg-orange-50" : "hover:bg-neutral-50"} ${s.active ? "" : "text-neutral-400"}`} data-testid={`vendor-row-${s.name}`}>
                     <td className="border-b border-neutral-100 px-3 py-2 font-medium">{s.name}{s.gstin && <div className="font-mono text-xs text-neutral-500">GSTIN {s.gstin}</div>}</td>
-                    <td className="border-b border-neutral-100 px-3 py-2">{s.contactPerson ?? "—"}</td>
+                    <td className="hidden border-b border-neutral-100 px-3 py-2 sm:table-cell">{s.contactPerson ?? "—"}</td>
                     <td className="border-b border-neutral-100 px-3 py-2">{s.phone ?? <span className="text-amber-700">{tr("add number")}</span>}</td>
-                    <td className="border-b border-neutral-100 px-3 py-2 text-neutral-600">{sup.length ? `${sup.slice(0, 3).map((i) => itemNames({ name: i.name, nameLocal: i.nameLocal ?? null }, lang).primary).join(", ")}${sup.length > 3 ? ` +${sup.length - 3}` : ""}` : "—"}</td>
+                    <td className="hidden border-b border-neutral-100 px-3 py-2 text-neutral-600 sm:table-cell">{sup.length ? `${sup.slice(0, 3).map((i) => itemNames({ name: i.name, nameLocal: i.nameLocal ?? null }, lang).primary).join(", ")}${sup.length > 3 ? ` +${sup.length - 3}` : ""}` : "—"}</td>
                     <td className="border-b border-neutral-100 px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-xs ${s.active ? "bg-emerald-50 text-emerald-700" : "bg-neutral-100 text-neutral-500"}`}>{s.active ? tr("Active") : tr("Inactive")}</span></td>
                   </tr>
                 );
@@ -90,7 +90,7 @@ function VendorForm({ vendor, readOnly, onClose, onSaved }: { vendor?: SupplierD
   }
   const field = `${inputClass} disabled:bg-neutral-50`;
   return (
-    <aside className="w-[24rem] shrink-0 overflow-auto border-l border-neutral-200 bg-white">
+    <aside className="fixed inset-0 z-30 overflow-auto bg-white sm:static sm:inset-auto sm:z-auto sm:w-[24rem] sm:shrink-0 sm:border-l sm:border-neutral-200">
       <form onSubmit={save} className="space-y-3 p-4" data-testid="vendor-form" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="flex items-center justify-between">
           <h2 className="font-semibold">{vendor ? vendor.name : tr("New vendor")}</h2>

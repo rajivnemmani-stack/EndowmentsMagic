@@ -1,5 +1,6 @@
 import "server-only";
 import { listItems } from "@/modules/catalog";
+import { vendorOutstanding } from "@/modules/finance";
 import type { Actor } from "@/modules/identity";
 import { stockOverview } from "@/modules/inventory";
 import { listClients } from "@/modules/parties";
@@ -37,7 +38,10 @@ export async function tradeHome(me: Actor, today: string): Promise<TradeHomeDTO>
   // what the goods cost and the profit are the owner's business: shown only to those who see reports
   const seesProfit = me.permissions.has("reports.view");
   const shown = (s: TradeSummaryDTO): TradeSummaryDTO => (seesProfit ? s : { ...s, costOfGoods: 0, grossProfit: 0, expenses: 0, profit: 0, stockValue: 0 });
-  return { today: shown(day), month: shown(month), lowStock, seesProfit };
+  // what he still owes vendors sits next to what customers owe him
+  // the same figure Money spent shows ("You still owe"), from the books
+  const owedToVendors = seesProfit ? r2((await vendorOutstanding(me.orgId, today)).reduce((t, o) => t + Math.max(0, o.balance), 0)) : 0;
+  return { today: shown(day), month: shown(month), lowStock, seesProfit, owedToVendors };
 }
 
 const NEW: CreditScore = { score: null, grade: "new", now: null, avgDaysLate: null, promisesKept: 0, promisesBroken: 0, promisesPartly: 0, reasons: [] };

@@ -86,7 +86,7 @@ export async function createBill(tx: Tx, me: Actor, input: z.infer<typeof BillIn
     date: input.billDate,
     doc: docNo,
     note: `Bill to ${client.name}`,
-    shortageHint: `Add it first: Stock → Opening stock (what you already had, dated on or before ${input.billDate}), or Purchases → Stock bought.`,
+    shortageHint: "bill",
     reason: "sale",
   });
   await publish(tx, me, { type: "billing.bill_posted", date: input.billDate, ref: docNo, clientId: client.id, clientName: client.name, amount: total });

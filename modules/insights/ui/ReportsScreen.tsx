@@ -49,7 +49,7 @@ function Reports() {
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-neutral-50 print:bg-white">
       <div className="flex min-h-0 flex-1 print:block">
-        <aside className="w-72 shrink-0 overflow-auto border-r border-neutral-200 bg-white print:hidden" data-testid="report-list">
+        <aside className="hidden w-72 shrink-0 overflow-auto border-r border-neutral-200 bg-white md:block print:hidden" data-testid="report-list">
           {groups.map((g) => (
             <div key={g}>
               <h2 className="bg-neutral-50 px-4 py-1.5 text-xs font-semibold uppercase tracking-wide text-neutral-500">{tr(g)}</h2>
@@ -63,7 +63,15 @@ function Reports() {
             </div>
           ))}
         </aside>
-        <main className="min-w-0 flex-1 overflow-auto p-6 print:overflow-visible print:p-0">
+        <main className="min-w-0 flex-1 overflow-auto p-3 sm:p-6 print:overflow-visible print:p-0">
+          {/* on a phone the list of reports is a dropdown */}
+          <select value={key ?? ""} onChange={(e) => setKey(e.target.value)} className="mb-3 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 font-medium md:hidden print:hidden" aria-label={tr("Report")} data-testid="report-pick">
+            {groups.map((g) => (
+              <optgroup key={g} label={tr(g)}>
+                {catalogue.filter((c) => c.group === g).map((c) => <option key={c.key} value={c.key}>{tr(c.title)}</option>)}
+              </optgroup>
+            ))}
+          </select>
           <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
             <div className="flex rounded-md border border-neutral-300 bg-white text-sm" role="tablist" aria-label={tr("Period type")}>
               {KINDS.map((k) => (

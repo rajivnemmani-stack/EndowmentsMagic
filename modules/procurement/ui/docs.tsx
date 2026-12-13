@@ -63,9 +63,12 @@ export function PoDoc({ po, org, supplier, items }: { po: PoDTO; org: OrgDTO; su
 
 export function ReceiptDoc({ grn, org, supplier, items }: { grn: GrnDTO; org: OrgDTO; supplier?: SupplierDTO; items: Map<number, ItemDTO> }) {
   const { tr, locale } = useI18n();
-  const { w } = useBusiness();
+  const { w, trade } = useBusiness();
   const donation = grn.source === "donor";
   const total = grn.lines.reduce((s, l) => s + l.qty * (l.rate ?? 0), 0);
+  // a trader keeps this for himself: no batch numbers or signature lines
+  const extra = (l: GrnDTO["lines"][number]) =>
+    [trade ? "" : tr("lot {no}", { no: l.lotNo }), l.expiryDate ? tr("use by {date}", { date: formatDay(l.expiryDate, locale) }) : ""].filter(Boolean).join(" · ");
   return (
     <article className="mx-auto max-w-3xl bg-white p-8 text-sm" data-testid="receipt-doc">
       <Letterhead org={org} title={donation ? tr("Donation receipt") : w("receiptTitle")} no={grn.grnNo} date={grn.receivedOn} />
@@ -93,14 +96,14 @@ export function ReceiptDoc({ grn, org, supplier, items }: { grn: GrnDTO; org: Or
         </div>
       </section>
       <ItemsTable
-        rows={grn.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, rate: l.rate, extra: `${tr("lot {no}", { no: l.lotNo })}${l.expiryDate ? ` · ${tr("use by {date}", { date: formatDay(l.expiryDate, locale) })}` : ""}` }))}
+        rows={grn.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, rate: l.rate, extra: extra(l) }))}
         items={items}
         total={total}
         rateLabel={donation ? "Est. value / unit" : "Rate"}
       />
       {grn.notes && <p className="mt-3"><b>{tr("Notes:")}</b> {grn.notes}</p>}
       {donation && <p className="mt-4 italic">{total ? tr("We gratefully acknowledge the above material received as a donation (estimated value {value}). May the blessings be with you and your family.", { value: rupees(total) }) : tr("We gratefully acknowledge the above material received as a donation. May the blessings be with you and your family.")}</p>}
-      <Signatures left={w("receivedBy")} right={tr("Authorised signatory")} />
+      {!trade && <Signatures left={w("receivedBy")} right={tr("Authorised signatory")} />}
     </article>
   );
 }
@@ -129,9 +132,9 @@ function ItemsTable({ rows, items, total, rateLabel = "Rate" }: { rows: { itemId
                 <div className="font-medium">{it ? itemNames(it, lang).primary : undefined}{it && itemNames(it, lang).secondary ? <span className="ml-2 font-normal text-neutral-500">{itemNames(it, lang).secondary}</span> : null}</div>
                 {r.extra && <div className="text-xs text-neutral-500">{r.extra}</div>}
               </td>
-              <td className="tabular py-1.5 text-right">{formatNumber(r.qty, 3)} {it ? unitLabel(it.unit) : undefined}</td>
-              {anyRate && <td className="tabular py-1.5 text-right">{r.rate != null ? rupees(r.rate) : "—"}</td>}
-              {anyRate && <td className="tabular py-1.5 text-right">{r.rate != null ? rupees(r.qty * r.rate) : "—"}</td>}
+              <td className="tabular whitespace-nowrap py-1.5 pl-3 text-right">{formatNumber(r.qty, 3)} {it ? unitLabel(it.unit) : undefined}</td>
+              {anyRate && <td className="tabular whitespace-nowrap py-1.5 pl-3 text-right">{r.rate != null ? rupees(r.rate) : "—"}</td>}
+              {anyRate && <td className="tabular whitespace-nowrap py-1.5 pl-3 text-right">{r.rate != null ? rupees(r.qty * r.rate) : "—"}</td>}
             </tr>
           );
         })}
@@ -140,7 +143,7 @@ function ItemsTable({ rows, items, total, rateLabel = "Rate" }: { rows: { itemId
         <tfoot>
           <tr className="font-semibold">
             <td colSpan={4} className="py-2 text-right">{tr("Total")}</td>
-            <td className="tabular py-2 text-right">{rupees(total)}</td>
+            <td className="tabular whitespace-nowrap py-2 pl-3 text-right">{rupees(total)}</td>
           </tr>
         </tfoot>
       )}
@@ -177,14 +180,14 @@ export function poText(po: PoDTO, org: OrgDTO, supplier: SupplierDTO | undefined
     .join("\n");
 }
 
-export function receiptText(grn: GrnDTO, org: OrgDTO, supplier: SupplierDTO | undefined, items: Map<number, ItemDTO>, { tr, locale, lang, unitLabel }: TextEnv) {
+export function receiptText(grn: GrnDTO, org: OrgDTO, supplier: SupplierDTO | undefined, items: Map<number, ItemDTO>, { tr, locale, lang, unitLabel }: TextEnv, trade = false) {
   const donation = grn.source === "donor";
   const total = grn.lines.reduce((s, l) => s + l.qty * (l.rate ?? 0), 0);
   const name = (id: number) => { const it = items.get(id); return it ? itemNames(it, lang).primary : undefined; };
   const vendor = `${supplier?.name ?? ""}${grn.poNo ? ` (${tr("order {no}", { no: grn.poNo })})` : ""}${grn.invoiceNo ? `, ${tr("bill {no}", { no: grn.invoiceNo })}` : ""}`;
   return [
     `*${org.name}*`,
-    donation ? `🙏 *${tr("Donation received — {no}", { no: grn.grnNo })}*` : `*${tr("Material received — {no}", { no: grn.grnNo })}*`,
+    donation ? `🙏 *${tr("Donation received — {no}", { no: grn.grnNo })}*` : trade ? `*${tr("Stock received: {no}", { no: grn.grnNo })}*` : `*${tr("Material received — {no}", { no: grn.grnNo })}*`,
     tr("Date: {date}", { date: formatDay(grn.receivedOn, locale) }),
     donation ? tr("Donor: {name}", { name: grn.donor?.name ?? "" }) : tr("Vendor: {name}", { name: vendor }),
     "",

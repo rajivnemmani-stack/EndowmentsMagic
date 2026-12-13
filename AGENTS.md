@@ -19,7 +19,15 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 ## How changes reach main
 
 - Never push to `main`. Make a branch, push it, open a pull request.
-- The "Checks" workflow (`.github/workflows/checks.yml`) runs lint, types, unit tests, build and e2e on every PR. It must be green before merging.
-- Before opening the PR, run the same checks locally: `npm run lint && npm run typecheck && npm test && npm run build && npm run test:e2e`.
+- Before opening the PR, run the checks locally: `npm run lint && npm run typecheck && npm test && npm run build && npm run test:e2e`.
+- After opening it, review it: run `/code-review` on it (or read the diff hard yourself if that is not available), fix real findings, push.
+- The "Checks" workflow (`.github/workflows/checks.yml`) runs lint, types, unit tests, build and e2e on every PR.
+- When the checks are green and the review is clean, merge it yourself: `gh pr merge <number> --squash --delete-branch`. Then tell the person you work with, in one line, what went in.
+- Do NOT merge; ask the person you work with instead, when the PR:
+  - changes the database (`db/migrations/`, `db/schema.ts`) or could delete or rewrite existing data,
+  - changes sign-in, passwords, roles or who can see what,
+  - changes how money is counted (bills, payments, dues, profit, credit grade),
+  - changes deploy settings (`render.yaml`, environment variables),
+  - can only go green by skipping or weakening a test.
 - Never test against the live business; use the demo trader that `npm run dev` opens.
-- Render deploys by hand from `main`, so only merged, green code goes live.
+- Merging does not deploy: Render deploys by hand from `main`.

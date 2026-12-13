@@ -102,8 +102,9 @@ function UsersTab({ users, roles, onChange }: { users: UserDTO[]; roles: RoleDTO
           <table className="w-full border-separate border-spacing-0 text-sm" data-testid="users-table">
             <thead className="sticky top-0 bg-neutral-100 text-left text-xs uppercase tracking-wide text-neutral-600">
               <tr>
-                {USER_COLUMNS.map((h) => (
-                  <th key={h} className="border-b border-neutral-200 px-3 py-2">{tr(h)}</th>
+                {USER_COLUMNS.map((h, i) => (
+                  // on a phone: name, role and status
+                  <th key={h} className={`border-b border-neutral-200 px-3 py-2 ${[1, 2, 3, 6].includes(i) ? "hidden md:table-cell" : ""}`}>{tr(h)}</th>
                 ))}
               </tr>
             </thead>
@@ -114,9 +115,9 @@ function UsersTab({ users, roles, onChange }: { users: UserDTO[]; roles: RoleDTO
                   <td className="border-b border-neutral-100 px-3 py-2 font-medium">
                     {u.displayName} {u.id === me?.id && <span className="ml-1 rounded bg-neutral-100 px-1.5 text-xs text-neutral-600">{tr("you")}</span>}
                   </td>
-                  <td className="border-b border-neutral-100 px-3 py-2 font-mono text-xs">{u.username}</td>
-                  <td className="border-b border-neutral-100 px-3 py-2">{u.phone ?? "-"}</td>
-                  <td className="max-w-[14rem] truncate border-b border-neutral-100 px-3 py-2">{u.email ?? "-"}</td>
+                  <td className="hidden border-b border-neutral-100 px-3 py-2 font-mono text-xs md:table-cell">{u.username}</td>
+                  <td className="hidden border-b border-neutral-100 px-3 py-2 md:table-cell">{u.phone ?? "-"}</td>
+                  <td className="hidden max-w-[14rem] truncate border-b border-neutral-100 px-3 py-2 md:table-cell">{u.email ?? "-"}</td>
                   <td className="border-b border-neutral-100 px-3 py-2">{tr(roleName.get(u.roleId) ?? "")}</td>
                   <td className="border-b border-neutral-100 px-3 py-2">
                     {!u.active ? (
@@ -129,7 +130,7 @@ function UsersTab({ users, roles, onChange }: { users: UserDTO[]; roles: RoleDTO
                       <Badge tone="green">{tr("Active")}</Badge>
                     )}
                   </td>
-                  <td className="border-b border-neutral-100 px-3 py-2 text-neutral-500">{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString(locale) : tr("Never")}</td>
+                  <td className="hidden border-b border-neutral-100 px-3 py-2 text-neutral-500 md:table-cell">{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString(locale) : tr("Never")}</td>
                 </tr>
               ))}
             </tbody>
@@ -203,7 +204,7 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
   }
 
   return (
-    <aside className="w-[25rem] shrink-0 overflow-auto border-l border-neutral-200 bg-white">
+    <aside className="fixed inset-0 z-30 overflow-auto bg-white sm:static sm:inset-auto sm:z-auto sm:w-[25rem] sm:shrink-0 sm:border-l sm:border-neutral-200">
       <form onSubmit={save} className="space-y-4 p-4" data-testid="user-form" onKeyDown={(e) => e.key === "Escape" && onClose()}>
         <div className="flex items-center justify-between">
           <h2 className="font-semibold">{user ? tr("Edit {name}", { name: user.displayName }) : tr("New user")}</h2>

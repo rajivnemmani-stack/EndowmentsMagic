@@ -84,11 +84,16 @@ function Inventory() {
     await refresh();
   };
 
+  // a trader whose goods don't expire: no expiry columns, batches or Expired tab, just how much and its worth
+  const plain = trade && !!data && expired.length === 0
+    && !data.items.some((i) => i.itemType === "finished_good" && i.shelfLifeDays !== null)
+    && !(stock.finished_good ?? []).some((r) => r.nextExpiry !== null);
+  const shownTabs = plain ? tabs.filter((t) => t.key !== "expired") : tabs;
   const isItemTab = tab !== "expired" && tab !== "history";
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-neutral-50">
       <div className="flex flex-wrap items-end gap-1 border-b border-neutral-200 bg-white px-4 pt-2" role="tablist">
-        {tabs.map((t) => (
+        {shownTabs.map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} data-testid={`inv-tab-${t.key}`}
             className={`-mb-px rounded-t border px-4 py-2 text-sm ${tab === t.key ? "border-neutral-200 border-b-white bg-white font-semibold" : "border-transparent text-neutral-600"}`}>
             {t.key === "finished_good" ? w("stockProductsTab") : tr(t.label)}
@@ -124,7 +129,7 @@ function Inventory() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto">
-        {data && isItemTab && (
+        {data && isItemTab && !plain && (
           <div className="flex items-center gap-1 border-b border-neutral-200 bg-white px-4 py-1.5 text-sm" role="radiogroup" aria-label={tr("View")}>
             {(["product", "batch"] as const).map((v) => (
               <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)} data-testid={`inv-view-${v}`}
@@ -134,7 +139,9 @@ function Inventory() {
             ))}
           </div>
         )}
-        {!data ? null : isItemTab && view === "batch" ? (
+        {!data ? null : isItemTab && plain ? (
+          <PlainStockTable rows={stock[tab] ?? []} data={data} itemType={tab} onOpen={setLotsFor} />
+        ) : isItemTab && view === "batch" ? (
           <BatchTable key={`${tab}-${version}`} data={data} itemType={tab} onOpen={setLotsFor} />
         ) : isItemTab ? (
           <StockTable rows={stock[tab] ?? []} data={data} itemType={tab} onOpen={setLotsFor} />
@@ -219,13 +226,59 @@ function BatchTable({ data, itemType, onOpen }: { data: Masters; itemType: ItemT
   );
 }
 
+const rs = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+
+/** A trader's stock: each product, how much he has, and what it cost him (owner only). */
+function PlainStockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]; data: Masters; itemType: ItemType; onOpen: (id: number) => void }) {
+  const { lang, tr, unitLabel } = useI18n();
+  const items = data.items.filter((i) => i.itemType === itemType && (i.active || rows.find((r) => r.itemId === i.id && r.onHand)));
+  const byId = new Map(rows.map((r) => [r.itemId, r]));
+  const showValue = rows.some((r) => r.value !== null);
+  const total = rows.reduce((t, r) => t + (r.value ?? 0), 0);
+  const th = "border-b border-neutral-200 px-4 py-2 text-left";
+  const td = "border-b border-neutral-100 px-4 py-2.5";
+  return (
+    <table className="w-full border-separate border-spacing-0 bg-white text-sm" data-testid="stock-table">
+      <thead className="sticky top-0 bg-neutral-100 text-xs uppercase tracking-wide text-neutral-600">
+        <tr>
+          <th className={th}>{tr("Product")}</th>
+          <th className={`${th} text-right`}>{tr("In stock")}</th>
+          {showValue && <th className={`${th} text-right`}>{tr("Worth (at cost)")}</th>}
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((it) => {
+          const r = byId.get(it.id);
+          return (
+            <tr key={it.id} onClick={() => onOpen(it.id)} className="cursor-pointer hover:bg-neutral-50" data-testid={`stock-row-${it.name}`}>
+              <td className={`${td} font-medium`}>{itemNames(it, lang).primary}</td>
+              <td className={`${td} tabular whitespace-nowrap text-right font-semibold`} data-testid="on-hand">
+                {r?.onHand ? formatNumber(r.onHand, 3) : <span className="font-normal text-neutral-400">0</span>} <span className="text-xs font-normal text-neutral-500">{unitLabel(it.unit)}</span>
+              </td>
+              {showValue && <td className={`${td} tabular whitespace-nowrap text-right text-neutral-700`} data-testid="stock-value">{r?.value ? rs(r.value) : <span className="text-neutral-400">-</span>}</td>}
+            </tr>
+          );
+        })}
+      </tbody>
+      {showValue && items.length > 1 && (
+        <tfoot>
+          <tr>
+            <td className="px-4 py-2.5 font-semibold" colSpan={2}>{tr("All stock")}</td>
+            <td className="tabular whitespace-nowrap px-4 py-2.5 text-right font-semibold" data-testid="stock-total">{rs(total)}</td>
+          </tr>
+        </tfoot>
+      )}
+    </table>
+  );
+}
+
 function StockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]; data: Masters; itemType: ItemType; onOpen: (id: number) => void }) {
   const { lang, tr, locale, unitLabel } = useI18n();
   const items = data.items.filter((i) => i.itemType === itemType && (i.active || rows.find((r) => r.itemId === i.id && (r.onHand || r.expired))));
   const byId = new Map(rows.map((r) => [r.itemId, r]));
   const today = todayIST();
-  const th = "border-b border-neutral-200 px-4 py-2 text-left";
-  const td = "border-b border-neutral-100 px-4 py-2";
+  const th = "border-b border-neutral-200 px-2 py-2 text-left sm:px-4";
+  const td = "border-b border-neutral-100 px-2 py-2 sm:px-4";
   return (
     <table className="w-full border-separate border-spacing-0 bg-white text-sm" data-testid="stock-table">
       <thead className="sticky top-0 bg-neutral-100 text-xs uppercase tracking-wide text-neutral-600">
@@ -234,8 +287,8 @@ function StockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]; dat
           <th className={`${th} text-right`}>{tr("In stock")}</th>
           <th className={`${th} text-right`}>{tr("Expiring soon")}</th>
           <th className={`${th} text-right`}>{tr("Expired")}</th>
-          <th className={th}>{tr("Next expiry")}</th>
-          <th className={`${th} w-20 text-right`}>{tr("Lots")}</th>
+          <th className={`${th} hidden md:table-cell`}>{tr("Next expiry")}</th>
+          <th className={`${th} hidden w-20 text-right md:table-cell`}>{tr("Lots")}</th>
         </tr>
       </thead>
       <tbody>
@@ -253,7 +306,7 @@ function StockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]; dat
               </td>
               <td className={`${td} tabular text-right`}>{r?.expiringSoon ? <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-900">{formatNumber(r.expiringSoon, 3)}</span> : ""}</td>
               <td className={`${td} tabular text-right`}>{r?.expired ? <span className="rounded bg-red-100 px-2 py-0.5 text-red-800">{formatNumber(r.expired, 3)}</span> : ""}</td>
-              <td className={td}>
+              <td className={`${td} hidden md:table-cell`}>
                 {r?.nextExpiry ? (
                   <span className={left !== null && left <= 1 ? "text-amber-800" : "text-neutral-600"}>
                     {formatDayShort(r.nextExpiry, locale)}
@@ -263,7 +316,7 @@ function StockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]; dat
                   <span className="text-neutral-400">—</span>
                 )}
               </td>
-              <td className={`${td} tabular text-right text-neutral-500`}>{r?.lotCount ?? 0}</td>
+              <td className={`${td} tabular hidden text-right text-neutral-500 md:table-cell`}>{r?.lotCount ?? 0}</td>
             </tr>
           );
         })}

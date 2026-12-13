@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { useSession } from "@/modules/identity/client";
 import { formatDayShort, todayIST, useI18n, useJson } from "@/modules/platform/client";
@@ -60,6 +61,7 @@ export function TradeHome({ nav, setup }: { nav: Nav; setup: Setup | null }) {
             </div>
           </section>
 
+          <div className={`grid gap-4 ${data.owedToVendors > 0 ? "sm:grid-cols-2" : ""}`}>
           <button type="button" onClick={() => nav.go({ tab: "customers", filter: "owe" })} data-testid="home-owed"
             className="flex w-full items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white px-4 py-3 text-left hover:bg-neutral-50">
             <span>
@@ -73,6 +75,16 @@ export function TradeHome({ nav, setup }: { nav: Nav; setup: Setup | null }) {
               </span>
             )}
           </button>
+          {data.owedToVendors > 0 && (
+            <Link href="/spent" data-testid="home-vendors-owed" className="flex w-full items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white px-4 py-3 text-left hover:bg-neutral-50">
+              <span>
+                <span className="block text-sm text-neutral-600">{tr("You owe vendors")}</span>
+                <span className="block text-2xl font-semibold tabular-nums">{rs(data.owedToVendors)}</span>
+              </span>
+              <span className="text-sm text-neutral-500">{tr("for stock on credit")}</span>
+            </Link>
+          )}
+          </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <section className="rounded-xl border border-neutral-200 bg-white" data-testid="home-owing">

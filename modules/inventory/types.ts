@@ -10,6 +10,8 @@ export interface StockRowDTO {
   expired: number;
   lotCount: number;
   nextExpiry: string | null;
+  /** what the usable stock cost (each batch at its own cost); null = not shown to this person */
+  value: number | null;
 }
 
 export interface LotDTO {

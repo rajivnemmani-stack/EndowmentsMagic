@@ -170,6 +170,18 @@ test("trade: on a phone nothing runs off the side of the screen", async ({ brows
     const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
     expect(scroll, url).toBeLessThanOrEqual(client);
   }
+  // his other screens: nothing sticks out past the right edge, not even inside a scrolling panel
+  for (const url of ["/inventory", "/purchases?tab=receipts", "/purchases?tab=vendors", "/spent", "/reports", "/users", "/masters/finished-goods"]) {
+    await page.goto(url);
+    await expect(page.locator(".animate-pulse")).toHaveCount(0);
+    const off = await page.evaluate(() =>
+      [...document.querySelectorAll("body *")]
+        .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden" && r.left < innerWidth && r.right > innerWidth + 1; })
+        .map((e) => `${e.tagName} ${(e.textContent ?? "").slice(0, 40)}`)
+        .slice(0, 3),
+    );
+    expect(off, url).toEqual([]);
+  }
   // the main menu folds behind a button
   await page.goto("/bills");
   await page.getByTestId("nav-compact").click();
@@ -208,8 +220,10 @@ test("trade: a trader's own app: his menu only, temple screens send him home, hi
   // Reports: profit, sales and who owes first; no production or donations
   await page.goto("/reports");
   await expect(page.getByRole("heading", { name: /^Profit/ })).toBeVisible();
-  await expect(page.getByText("Who owes me", { exact: true })).toBeVisible();
-  await expect(page.getByText("Production", { exact: true })).toHaveCount(0);
+  const list = page.getByTestId("report-list");
+  await expect(list.getByText("Who owes me", { exact: true })).toBeVisible();
+  await expect(list.getByText("Production", { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("report-pick").locator("option", { hasText: "Production" })).toHaveCount(0);
   await expect(page.getByText(/Donations/)).toHaveCount(0);
   expect((await page.request.get("/api/reports/production?kind=month&period=2026-12")).status()).toBe(403);
 });
@@ -602,4 +616,81 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await size(2).locator('input[name="size"]').fill("3");
   await form.getByTestId("item-save").click();
   await expect(page.getByTestId(`product-row-${gulab}`).getByTestId("product-sizes")).toHaveText(/1 L.*2 L.*3 L/);
+});
+
+test("trade: a new shop from scratch: plain stock and its worth, a vendor added while buying, a plain receipt, what he owes vendors, clear stock messages, no paying more than owed", async ({ page }) => {
+  const tag = Math.random().toString(36).slice(2, 7);
+  const today = todayIST();
+  const owner = `shop${tag}`;
+  // the platform operator opens a new trading business; its owner signs in and picks a password
+  await actAs(page, "admin");
+  const made = await page.request.post("/api/platform/businesses", { data: { name: `New Shop ${tag}`, nameLocal: null, plan: "trade", orgType: "retail", localLanguage: "te", owner: { displayName: "Owner", username: owner, email: `${owner}@example.com`, phone: null, access: "password", password: "first-pass-123" } } });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  expect((await page.request.post("/api/auth/switch", { data: { username: owner } })).ok()).toBeTruthy();
+  expect((await page.request.post("/api/auth/password", { data: { current: "first-pass-123", next: "second-pass-456" } })).ok()).toBeTruthy();
+  const r = page.request;
+
+  // one product that doesn't expire, bought at 20
+  const saved = await r.post("/api/products", { data: { sizes: [{ id: null, item: { itemType: "finished_good", name: "Rose water", nameLocal: null, code: null, categoryId: null, unitId: (await getJson(r, "/api/masters")).units.find((u: { code: string }) => u.code === "pcs").id, shelfLifeDays: null, storageId: null, active: true, purchasePrice: 20, preferredSupplierId: null, size: 500, sizeUnit: "ml" } }] } });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const name = "Rose water 500 ml";
+
+  // nothing expires: no expiry columns, batches or Expired tab
+  await page.goto("/inventory");
+  await expect(page.getByTestId(`stock-row-${name}`)).toBeVisible();
+  await expect(page.getByTestId("inv-tab-expired")).toHaveCount(0);
+  await expect(page.getByTestId("inv-view-batch")).toHaveCount(0);
+  await expect(page.getByTestId("stock-table")).not.toContainText("Expiring soon");
+
+  // Stock bought with no vendors yet: add one right there; the cost price is filled in
+  await page.getByTestId("btn-bought").click();
+  await page.getByTestId("mr-new").click();
+  const form = page.getByTestId("mr-form-vendor");
+  await form.getByTestId("mr-new-vendor-name").fill(`Haridwar ${tag}`);
+  await form.getByTestId("mr-paid-credit").click();
+  await form.getByTestId("mr-add").selectOption({ label: `${name} (pcs)` });
+  await form.getByLabel(`Received quantity of ${name}`).fill("100");
+  await expect(form.getByLabel(`Rate of ${name}`)).toHaveValue("20");
+  await expect(form).not.toContainText("Use-by date");
+  await form.getByTestId("mr-save").click();
+  const doc = page.getByTestId("receipt-doc");
+  await expect(doc).toContainText(`Haridwar ${tag}`);
+  await expect(doc).not.toContainText("lot ");
+  await expect(doc).not.toContainText("Authorised signatory");
+
+  // the stock and what it is worth
+  await page.goto("/inventory");
+  await expect(page.getByTestId(`stock-row-${name}`).getByTestId("on-hand")).toContainText("100");
+  await expect(page.getByTestId(`stock-row-${name}`).getByTestId("stock-value")).toHaveText("₹2,000");
+
+  // Home: what he owes the vendor, next to what customers owe him
+  await page.goto("/bills");
+  await expect(page.getByTestId("home-vendors-owed")).toContainText("₹2,000");
+
+  // a customer, and a bill for more than he has: a plain message
+  const client = await r.post("/api/clients", { data: { name: `Shop ${tag}`, creditDays: 30 } });
+  expect(client.ok(), await client.text()).toBeTruthy();
+  const clientId: number = (await client.json()).client.id;
+  const itemId = (await setup(r)).products.find((p) => p.name === name)!.id;
+  const tooMany = await r.post("/api/bills", { data: { clientId, billDate: today, dueDate: null, notes: null, lines: [{ itemId, qty: 150, rate: 30 }] } });
+  expect(tooMany.status()).toBe(422);
+  expect((await tooMany.json()).message).toBe(`Only 100 pcs of ${name} in stock (the bill has 150). Lower the quantity, or first add what you bought under Purchases → Stock bought.`);
+  // dated before the stock came in: it says to add opening stock for that day
+  const early = await r.post("/api/bills", { data: { clientId, billDate: addDays(today, -3), dueDate: null, notes: null, lines: [{ itemId, qty: 5, rate: 30 }] } });
+  expect((await early.json()).message).toMatch(new RegExp(`^No ${name} in stock on .+\\. If you already had it on .+, add it under Stock → Opening stock, dated .+ or earlier\\.$`));
+
+  // a bill of 10 at 30, then he tries to pay more than he owes: told at once, Save held back
+  expect((await r.post("/api/bills", { data: { clientId, billDate: today, dueDate: null, notes: null, lines: [{ itemId, qty: 10, rate: 30 }] } })).ok()).toBeTruthy();
+  await page.goto(`/bills?tab=customers&customer=${clientId}`);
+  await page.getByTestId("customer-sheet").getByTestId("customer-money").click();
+  const rm = page.getByTestId("receive-money");
+  await rm.locator('input[name="receiveAmount"]').fill("500");
+  await expect(rm.getByTestId("receive-too-much")).toHaveText("That is more than they owe (₹300). Enter up to ₹300.");
+  await expect(rm.getByTestId("receive-save")).toBeDisabled();
+
+  // Telugu: the unit reads in Telugu too
+  await page.goto("/inventory");
+  await page.getByRole("button", { name: "తెలుగు" }).click();
+  await expect(page.getByTestId(`stock-row-${name}`).getByTestId("on-hand")).toContainText("పీసులు");
+  await page.getByRole("button", { name: "English" }).click();
 });

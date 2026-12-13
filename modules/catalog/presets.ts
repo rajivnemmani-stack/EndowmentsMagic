@@ -7,7 +7,7 @@ interface UnitSeed {
 }
 
 const COMMON_UNITS: UnitSeed[] = [
-  { code: "pcs", name: "Pieces", allowDecimal: false },
+  { code: "pcs", name: "Pieces", nameLocal: "పీసులు", allowDecimal: false },
   { code: "kg", name: "Kilograms", allowDecimal: true },
   { code: "ltr", name: "Litres", allowDecimal: true },
 ];

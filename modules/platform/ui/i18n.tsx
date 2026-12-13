@@ -466,7 +466,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const unitLabel = useCallback(
     (code: string) => {
       const u = units.find((x) => x.code === code);
-      return lang !== "en" && u?.nameLocal ? u.nameLocal : code;
+      if (lang === "en") return code;
+      // a business's own local name first, else the language's word for the common units (pcs, kg…)
+      return u?.nameLocal || translate(TEXT[lang], code, undefined, () => undefined);
     },
     [lang, units],
   );

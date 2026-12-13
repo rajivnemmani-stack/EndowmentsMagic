@@ -114,11 +114,35 @@ async function allocate(db: Executor, orgId: number, lines: { itemId: number; qt
   });
 }
 
-async function shortageError(db: Executor, orgId: number, short: { itemId: number; wanted: number; available: number }[], hint: string) {
-  const names = await itemNames(db, orgId, short.map((s) => s.itemId));
-  const list = short.map((s) => `${names.get(s.itemId)}: needed ${s.wanted}, usable stock ${s.available}`).join("; ");
-  return new ApiError(422, "shortage", `Not enough stock — ${list}.${hint ? ` ${hint}` : ""}`);
+const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/**
+ * "Only 976 pcs of Rose water 500 ml in stock (the bill has 2000)." For a bill it also says how to
+ * fix it: stock that came in after the bill's date means opening stock is missing; otherwise it
+ * simply isn't there.
+ */
+async function shortageError(db: Executor, orgId: number, short: { itemId: number; wanted: number; available: number }[], hint: string | "bill", date: string) {
+  const facts = new Map((await itemFacts(db, orgId, { ids: short.map((s) => s.itemId) })).map((f) => [f.id, f]));
+  const today = todayIST();
+  const on = date < today ? ` on ${dayLabel(date)}` : "";
+  const doc = hint === "bill" ? "the bill" : "this";
+  const lines = short.map((s) => {
+    const f = facts.get(s.itemId);
+    return s.available > 0
+      ? `Only ${formatQty(s.available)} ${f?.unit ?? ""} of ${f?.name} in stock${on} (${doc} has ${formatQty(s.wanted)}).`
+      : `No ${f?.name} in stock${on}.`;
+  });
+  let tip = hint === "bill" ? "" : hint;
+  if (hint === "bill") {
+    const now = date < today ? await allocate(db, orgId, short.map((s) => ({ itemId: s.itemId, qty: s.wanted })), today) : [];
+    tip = now.some((n) => n.available >= n.wanted)
+      ? `If you already had it on ${dayLabel(date)}, add it under Stock → Opening stock, dated ${dayLabel(date)} or earlier.`
+      : "Lower the quantity, or first add what you bought under Purchases → Stock bought.";
+  }
+  return new ApiError(422, "shortage", [...lines, tip].filter(Boolean).join(" "));
 }
+
+const formatQty = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 
 async function newLot(
   tx: Tx,
@@ -186,13 +210,13 @@ export async function usableStock(db: Executor, orgId: number, itemIds: number[]
 export async function stockOut(
   tx: Tx,
   me: Actor,
-  input: { lines: { itemId: number; qty: number }[]; date: string; doc: string; note: string; shortageHint?: string; reason?: "issue" | "sale" },
+  input: { lines: { itemId: number; qty: number }[]; date: string; doc: string; note: string; shortageHint?: string | "bill"; reason?: "issue" | "sale" },
 ) {
   assertNotFuture(input.date);
   await lockItems(tx, input.lines.map((l) => l.itemId));
   const plan = await allocate(tx, me.orgId, input.lines, input.date);
   const short = plan.filter((p) => p.available < p.wanted);
-  if (short.length) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "");
+  if (short.length) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "", input.date);
   await insertMoves(tx, me, plan.flatMap((p) => p.allocations.map((a) => ({ lotId: a.lotId, itemId: p.itemId, type: "issue" as const, qty: -a.qty, date: input.date, doc: input.doc, note: input.note }))));
   await publishMaterialsOut(tx, me, input.doc, input.date, input.reason ?? "issue");
 }
@@ -333,7 +357,7 @@ export async function produce(tx: Tx, me: Actor, input: z.infer<typeof ProduceIn
   const { product, plan, alloc } = await planProduction(tx, me, input.itemId, input.qty, input.date);
   if (!plan.bom) throw new ApiError(422, "no_bom", `${product.name} has no active bill of materials`);
   const short = alloc.filter((a) => a.available < a.wanted);
-  if (short.length) throw await shortageError(tx, me.orgId, short, "");
+  if (short.length) throw await shortageError(tx, me.orgId, short, "", input.date);
   const lot = await newLot(tx, me, product, { receivedOn: input.date, storageId: input.storageId, lotNo: input.lotNo, expiryDate: input.expiryDate });
   const doc = await nextDocNo(tx, me.orgId, "PRD", input.date);
   const bomId = plan.bom.id;
@@ -392,21 +416,24 @@ export async function stockOverview(me: Actor, type: ItemType): Promise<StockRow
   const today = todayIST();
   const its = await itemFacts(db, me.orgId, { type });
   const lots = await lotBalances(db, me.orgId, its.map((i) => i.id));
+  // what stock cost is the owner's business, like profit
+  const seesCost = me.permissions.has("reports.view");
   return its.map((it) => {
     const mine = lots.filter((l) => l.itemId === it.id && l.balance > 0);
     const win = soonWindow(it.shelfLifeDays);
-    let onHand = 0, soon = 0, expired = 0;
+    let onHand = 0, soon = 0, expired = 0, value = 0;
     let next: string | null = null;
     for (const l of mine) {
       if (isExpired(l.expiryDate, today)) expired += l.balance;
       else {
         onHand += l.balance;
+        value += l.balance * Number(l.unitCost ?? 0);
         const left = daysLeft(l.expiryDate, today);
         if (left !== null && left < win) soon += l.balance;
         if (l.expiryDate && (!next || l.expiryDate < next)) next = l.expiryDate;
       }
     }
-    return { itemId: it.id, onHand: q3(onHand), expiringSoon: q3(soon), expired: q3(expired), lotCount: mine.length, nextExpiry: next };
+    return { itemId: it.id, onHand: q3(onHand), expiringSoon: q3(soon), expired: q3(expired), lotCount: mine.length, nextExpiry: next, value: seesCost ? Math.round(value * 100) / 100 : null };
   });
 }
 

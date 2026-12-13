@@ -15,3 +15,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## How changes reach main
+
+- Never push to `main`. Make a branch, push it, open a pull request.
+- The "Checks" workflow (`.github/workflows/checks.yml`) runs lint, types, unit tests, build and e2e on every PR. It must be green before merging.
+- Before opening the PR, run the same checks locally: `npm run lint && npm run typecheck && npm test && npm run build && npm run test:e2e`.
+- Never test against the live business; use the demo trader that `npm run dev` opens.
+- Render deploys by hand from `main`, so only merged, green code goes live.

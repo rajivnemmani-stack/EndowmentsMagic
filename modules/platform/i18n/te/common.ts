@@ -192,4 +192,6 @@ export const common: Dictionary = {
   "{size} is there twice. Change one, or untick Still selling on one.": "{size} రెండుసార్లు ఉంది. ఒకదాన్ని మార్చండి, లేదా ఒకదానిపై 'ఇంకా అమ్ముతున్నారు' టిక్ తీసేయండి.",
   "{n} sent for approval.": "{n} ఆమోదానికి పంపబడ్డాయి.",
   "{name} is saved, but its prices are not: {error}": "{name} సేవ్ అయింది, కానీ దాని ధరలు కాలేదు: {error}",
+  "{name} was sent for approval. Its selling prices are not saved yet: set them under Prices once it is approved.": "{name} ఆమోదానికి పంపబడింది. దాని అమ్మకం ధరలు ఇంకా సేవ్ కాలేదు: ఆమోదం వచ్చాక ధరలు లో పెట్టండి.",
+  "{name} was sent for approval.": "{name} ఆమోదానికి పంపబడింది.",
 };

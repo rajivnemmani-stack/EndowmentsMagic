@@ -585,4 +585,14 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   expect(sent).toContain(`${base} 500 ml 30*24=720`);
   expect(sent).toContain(`${base} 100 ml 84*10=840`);
   expect(sent).toContain("Total 1560 rs");
+
+  // sizes corrected upwards in one save (500 ml → 1 L while 1 L → 2 L, 2 L → 3 L): names move together
+  await page.goto("/masters/finished-goods");
+  await page.getByTestId(`product-row-${gulab}`).click();
+  await size(0).locator('input[name="size"]').fill("1");
+  await size(0).locator('select[name="sizeUnit"]').selectOption("l");
+  await size(1).locator('input[name="size"]').fill("2");
+  await size(2).locator('input[name="size"]').fill("3");
+  await form.getByTestId("item-save").click();
+  await expect(page.getByTestId(`product-row-${gulab}`).getByTestId("product-sizes")).toHaveText(/1 L.*2 L.*3 L/);
 });

@@ -151,8 +151,9 @@ function ItemsTab({ data, setData, itemType, labels, readOnly }: { data: Masters
       await api("/api/items/reorder", "POST", { ids }, "Reorder items");
     } catch (e) {
       // sent for approval: show the order in force until it is approved
-      if (sentForApproval(e)) setData((d) => d && { ...d, items: before });
-      else setMsg(tr(errorText(e)));
+      // not saved (yet): show the order in force
+      setData((d) => d && { ...d, items: before });
+      if (!sentForApproval(e)) setMsg(tr(errorText(e)));
     }
   }
 

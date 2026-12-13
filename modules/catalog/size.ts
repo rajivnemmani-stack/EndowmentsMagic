@@ -30,7 +30,7 @@ export function withoutSize(name: string, size: number | null | undefined, unit:
  * "500 ml Rosewater", "Rose Water 200 ml", "Putta Matti 1kg" → the name without it, and the size.
  */
 export function sizeInName(name: string): { base: string; size: number; unit: SizeUnit } | null {
-  const m = name.match(/(^|\s)(\d+(?:\.\d+)?)\s*(ml|ltr|litres?|liters?|l|gms?|grams?|g|kgs?|kg)(?=\s|$)/i);
+  const m = name.match(/(^|\s)(\d+(?:\.\d+)?)\s*(ml|ltrs?|litres?|liters?|l|gms?|grams?|g|kgs?|kg)(?=\s|$)/i);
   if (!m) return null;
   const word = m[3].toLowerCase();
   const unit: SizeUnit = word === "ml" ? "ml" : word.startsWith("k") ? "kg" : word.startsWith("g") ? "g" : "l";

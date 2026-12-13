@@ -45,20 +45,28 @@ function wordsSorted(s: string): string {
     .join(" ");
 }
 
-/** "500 ml", "1ltr", "1 L" → "500ml", "1l" (null when the text names no size) */
+/** "500 ml" → "500ml", "1 L" and "1000ml" → "1000ml", "1kg" → "1000g" (null when the text names no size) */
 function sizeIn(s: string): string | null {
   const m = s.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(ml|ltrs?|litres?|liters?|l|gms?|grams?|g|kgs?|kg)(?![a-z])/);
   if (!m) return null;
-  const u = m[2] === "ml" ? "ml" : m[2].startsWith("k") ? "kg" : m[2].startsWith("g") ? "g" : "l";
-  return `${Number(m[1])}${u}`;
+  const n = Number(m[1]);
+  if (m[2] === "ml") return `${n}ml`;
+  if (m[2].startsWith("k")) return `${n * 1000}g`;
+  if (m[2].startsWith("g")) return `${n}g`;
+  return `${n * 1000}ml`;
 }
+
+const withoutSizeWords = (s: string) => s.toLowerCase().replace(/(\d+(?:\.\d+)?)\s*(ml|ltrs?|litres?|liters?|l|gms?|grams?|g|kgs?|kg)(?![a-z])/, " ");
 
 function similarity(a: string, b: string): number {
   const score = Math.max(closeness(normalizeName(a), normalizeName(b)), closeness(normalizeName(wordsSorted(a)), normalizeName(wordsSorted(b))));
   // "rose water 200 ml" is not the 500 ml bottle, however alike the words look
   const x = sizeIn(a);
   const y = sizeIn(b);
-  return x && y && x !== y ? Math.min(score, 0.5) : score;
+  if (x && y && x !== y) return Math.min(score, 0.5);
+  // the same size in other words ("1000ml", "1 L"): the rest of the name decides
+  if (x && y) return Math.max(score, closeness(normalizeName(wordsSorted(withoutSizeWords(a))), normalizeName(wordsSorted(withoutSizeWords(b)))));
+  return score;
 }
 
 /** Best item for free text read off a sheet, or null if nothing is close enough. */

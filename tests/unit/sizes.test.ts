@@ -19,6 +19,7 @@ describe("pack sizes", () => {
     expect(sizeInName("Rose Water 200 ml")).toEqual({ base: "Rose Water", size: 200, unit: "ml" });
     expect(sizeInName("Putta Matti 1kg")).toEqual({ base: "Putta Matti", size: 1, unit: "kg" });
     expect(sizeInName("Gangajal 1 Ltr")).toEqual({ base: "Gangajal", size: 1, unit: "l" });
+    expect(sizeInName("Gangajal 2 ltrs")).toEqual({ base: "Gangajal", size: 2, unit: "l" });
     expect(sizeInName("Kumkum 50 gms")).toEqual({ base: "Kumkum", size: 50, unit: "g" });
     expect(sizeInName("Putta Matti Kg")).toBeNull(); // no amount: nothing to take out
     expect(sizeInName("Samidha")).toBeNull();
@@ -39,5 +40,7 @@ describe("pack sizes", () => {
     // a size that isn't there is not quietly swapped for another one
     expect(matchItem("rose water 200 ml", items)).toBeNull();
     expect(matchItem("rose water 1 L", items)).toBeNull();
+    // the same size in other words still matches
+    expect(matchItem("gangajal 1000ml", [item(9, "Gangajal 1 L", null, "pcs")])?.item.id).toBe(9);
   });
 });

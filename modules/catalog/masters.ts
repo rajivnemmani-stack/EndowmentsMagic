@@ -47,11 +47,14 @@ export const ItemInput = z.object({
   sizeUnit: z.enum(SIZE_UNITS).nullable().default(null),
 }).refine((i) => (i.size === null) === (i.sizeUnit === null), { message: "Size: enter how much and pick ml, L, g or kg", path: ["size"] });
 
+const saysSize = (text: string, size: number | null) => size !== null && new RegExp(`(^|[^0-9.])${String(size).replace(".", "\\.")}([^0-9.]|$)`).test(text);
+
 /** numeric columns are strings in the driver; a size is part of the name everything shows */
 const toRow = (i: z.infer<typeof ItemInput>) => ({
   ...i,
   name: sizedName(i.name, i.size, i.sizeUnit),
-  nameLocal: i.nameLocal ? sizedName(i.nameLocal, i.size, i.sizeUnit) : null,
+  // a local name that already says its size ("రోజ్ వాటర్ 500 మి.లీ") keeps its own words
+  nameLocal: i.nameLocal ? (saysSize(i.nameLocal, i.size) ? i.nameLocal.trim() : sizedName(i.nameLocal, i.size, i.sizeUnit)) : null,
   baseName: i.size === null ? null : i.name.trim(),
   size: i.size === null ? null : String(i.size),
   purchasePrice: i.purchasePrice === null ? null : String(i.purchasePrice),
@@ -189,6 +192,8 @@ export async function saveProduct(me: Who, input: z.infer<typeof ProductInput>, 
   if (new Set(ids).size !== ids.length) throw new ApiError(422, "duplicate", "A size is there twice");
   const existing = ids.length ? await db.select().from(items).where(and(eq(items.orgId, org.id), inArray(items.id, ids))) : [];
   if (existing.length !== ids.length) throw new ApiError(404, "not_found", "Item not found");
+  // a material is not a size of a product (its stock, recipes and purchases are a material's)
+  if (existing.some((e) => e.itemType !== "finished_good")) throw new ApiError(409, "in_use", "Only products come in sizes");
   const rows = input.sizes.map((s) => ({ id: s.id, row: toRow(s.item), input: s.item }));
   const names = new Set<string>();
   for (const r of rows) {
@@ -213,6 +218,10 @@ export async function saveProduct(me: Who, input: z.infer<typeof ProductInput>, 
   const savedIds: number[] = [];
   try {
     await db.transaction(async (tx) => {
+      // sizes may trade names and codes (200 ml → 500 ml while 500 ml → 1 L): free them first, as
+      // names and codes are unique on every write, then write the new ones
+      for (const e of existing)
+        await tx.update(items).set({ name: `\u0001${e.id}`, code: null }).where(and(eq(items.id, e.id), eq(items.orgId, org.id)));
       for (const r of rows) {
         const old = existing.find((e) => e.id === r.id);
         if (old) {

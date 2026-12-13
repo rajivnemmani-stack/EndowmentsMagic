@@ -119,6 +119,7 @@ export function ProductsTab({ data, setData, readOnly }: { data: Masters; setDat
           continue;
         }
         taken.add(at);
+        // a local name keeps its words; the size is added to it only if it doesn't say it already
         const local = i.nameLocal ? (sizeInName(i.nameLocal)?.base ?? i.nameLocal) : null;
         try {
           const { item } = await api<{ item: ItemDTO }>(`/api/items/${i.id}`, "PUT", asInput(i, { name: s.base, nameLocal: local, size: s.size, sizeUnit: s.unit }), `Size of ${i.name}`);
@@ -160,8 +161,9 @@ export function ProductsTab({ data, setData, readOnly }: { data: Masters; setDat
     try {
       await api("/api/items/reorder", "POST", { ids }, "Reorder products");
     } catch (e) {
-      if (sentForApproval(e)) setData((d) => d && { ...d, items: before });
-      else setMsg(tr(errorText(e)));
+      // not saved (yet): show the order in force
+      setData((d) => d && { ...d, items: before });
+      if (!sentForApproval(e)) setMsg(tr(errorText(e)));
     }
   }
 
@@ -323,6 +325,10 @@ export function ProductsTab({ data, setData, readOnly }: { data: Masters; setDat
             if (all) setEditing(null);
             else setEditing((e) => e && { ...e, ids: e.ids.filter((x) => !ids.includes(x)) });
           }}
+          onSent={(text) => {
+            setMsg(text);
+            setEditing(null);
+          }}
           onClose={() => setEditing(null)}
         />
       )}
@@ -356,6 +362,8 @@ function ProductForm(props: {
   onSaved: (saved: ItemDTO[], text: string) => void;
   onPartlySaved: (saved: ItemDTO[]) => void;
   onRemoved: (ids: number[], all: boolean) => void;
+  /** sent for approval instead of saved: what to tell the person */
+  onSent: (text: string) => void;
   onClose: () => void;
 }) {
   const { product, data, priceOf, readOnly } = props;
@@ -446,11 +454,12 @@ function ProductForm(props: {
     setErr(null);
     let saved: ItemDTO[] = [];
     const labelOf = (r: SizeRow) => (r.size.trim() === "" ? "" : sizeLabel(Number(r.size), r.sizeUnit));
-    const sellingLabels = rows.filter((r) => r.active).map(labelOf);
+    const repeated = (r: SizeRow) => rows.some((x) => x.k !== r.k && labelOf(x) === labelOf(r));
     const sizes = rows.map((r) => {
       const old = r.id === null ? undefined : props.all.find((i) => i.id === r.id);
-      // a size no longer sold that repeats one still sold keeps its own old name (names are unique)
-      if (old && !r.active && sellingLabels.includes(labelOf(r))) return { id: old.id, item: { ...asInput(old), active: false } };
+      // a size no longer sold that repeats another keeps its own old name (names are unique); the rest of the row is as edited
+      if (old && !(f.active && r.active) && repeated(r))
+        return { id: old.id, item: { ...asInput(old), code: r.code.trim() || null, unitId: r.unitId, purchasePrice: r.cost.trim() === "" ? null : Number(r.cost), active: false } };
       const size = r.size.trim() === "" ? null : Number(r.size);
       const changed = (k: keyof typeof f) => !old || f[k] !== init[k];
       return {
@@ -493,7 +502,12 @@ function ProductForm(props: {
       );
     } catch (e2) {
       if (saved.length) props.onPartlySaved(saved);
-      if (sentForApproval(e2)) props.onClose();
+      if (sentForApproval(e2))
+        props.onSent(
+          rows.some((r) => r.price.trim() !== "" && (r.id === null || Number(r.price) !== priceOf.get(r.id)))
+            ? tr("{name} was sent for approval. Its selling prices are not saved yet: set them under Prices once it is approved.", { name: f.base.trim() })
+            : tr("{name} was sent for approval.", { name: f.base.trim() }),
+        );
       else setErr(saved.length ? tr("{name} is saved, but its prices are not: {error}", { name: f.base.trim(), error: tr(errorText(e2)) }) : tr(errorText(e2)));
     } finally {
       setBusy(false);

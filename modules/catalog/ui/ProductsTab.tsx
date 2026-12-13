@@ -437,7 +437,7 @@ function ProductForm(props: {
       if (r.active && seen.has(label)) return tr("{size} is there twice. Change one, or untick Still selling on one.", { size: label || tr("one size") });
       if (r.active) seen.add(label);
       if (r.price.trim() !== "" && !(Number(r.price) >= 0)) return tr("Selling price: enter a number");
-      if (r.cost.trim() !== "" && !(Number(r.cost) >= 0)) return tr("Usual price: enter a number");
+      if (r.cost.trim() !== "" && !(Number(r.cost) >= 0)) return tr("Cost price: enter a number");
     }
     return null;
   }
@@ -571,6 +571,7 @@ function ProductForm(props: {
             <div>
               <h3 className="text-sm font-semibold text-neutral-800">{tr("Sizes")}</h3>
               <p className="text-xs text-neutral-500">{tr("Each size has its own price and stock. One size only? Leave the size empty.")}</p>
+              <p className="text-xs text-neutral-500">{tr("Cost price is what you buy it for. It fills in when you add stock, so profit comes out right.")}</p>
             </div>
             {rows.map((r) => {
               const unit = units.find((u) => u.id === r.unitId);
@@ -602,7 +603,7 @@ function ProductForm(props: {
                       <input value={r.price} disabled={!canPrice} onChange={(e) => setRow(r.k, { price: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" className={`${field} tabular`} name="price" placeholder={canPrice ? tr("optional") : "-"} />
                     </label>
                     <label className="block text-xs">
-                      <span className="mb-1 block text-neutral-600">{tr("You pay (₹ per {unit})", { unit: per })}</span>
+                      <span className="mb-1 block text-neutral-600">{tr("Cost price (₹ per {unit})", { unit: per })}</span>
                       <input value={r.cost} onChange={(e) => setRow(r.k, { cost: e.target.value.replace(/[^0-9.]/g, "") })} inputMode="decimal" className={`${field} tabular`} name="cost" placeholder={tr("optional")} />
                     </label>
                   </div>

@@ -558,10 +558,10 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await form.getByTestId("item-save").click();
   await expect(page.getByTestId("size-tidy")).toHaveCount(0);
 
-  // stock of both rose water sizes, then the order: 24 bottles of 500 ml at 30, 10 dozen of 100 ml at 84
+  // his real case: prices set today, then last week's order entered: 24 bottles of 500 ml at 30, 10 dozen of 100 ml at 84
   const products = (await getJson(r, "/api/bills/setup")).products as { id: number; name: string }[];
   const idOf = (n: string) => products.find((p) => p.name === n)!.id;
-  const opened = await r.post("/api/inventory/opening", { data: { date: addDays(today, -1), lines: [{ itemId: idOf(`${base} 500 ml`), qty: 100, unitCost: 20 }, { itemId: idOf(`${base} 100 ml`), qty: 50, unitCost: 60 }] } });
+  const opened = await r.post("/api/inventory/opening", { data: { date: addDays(today, -8), lines: [{ itemId: idOf(`${base} 500 ml`), qty: 100, unitCost: 20 }, { itemId: idOf(`${base} 100 ml`), qty: 50, unitCost: 60 }] } });
   expect(opened.ok(), await opened.text()).toBeTruthy();
   const name = `Sizes shop ${tag}`;
   const client = await r.post("/api/clients", { data: { name, creditDays: 30 } });
@@ -576,6 +576,13 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await expect(card).toContainText("100 ml");
   await expect(card).toContainText("500 ml");
   await addItems(page, [[`${base} 500 ml`, "24"], [`${base} 100 ml`, "10"]]);
+  const pastRates = page.waitForResponse((res) => res.url().includes("/api/bills/rates") && res.url().includes(`date=${addDays(today, -7)}`));
+  await nb.locator('input[name="billDate"]').fill(addDays(today, -7));
+  await pastRates;
+  // the prices started today, yet last week's bill still fills them in
+  await expect(nb.getByTestId(`line-${base} 500 ml`).locator('input[name="rate"]')).toHaveValue("30");
+  await expect(nb.getByTestId(`line-${base} 100 ml`).locator('input[name="rate"]')).toHaveValue("84");
+  await expect(nb.getByTestId("bill-total")).toHaveText("₹1,560");
   await nb.getByTestId("bill-save").click();
   const bill = page.getByTestId("bill-sheet");
   await expect(bill.getByTestId("bill-balance")).toHaveText("₹1,560");

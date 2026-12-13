@@ -28,7 +28,8 @@ export function NewBill({ setup, customerId, onClose, onSaved }: { setup: Setup;
   const [notes, setNotes] = useState("");
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
-  const { data: r } = useJson<{ rates: Record<number, number> }>(client ? `/api/bills/rates?clientId=${client.id}&date=${billDate}` : null);
+  const { data: r } = useJson<{ rates: Record<number, number> }>(client ? `/api/bills/rates?clientId=${client.id}&date=${billDate}` : null, { reset: true });
+  // null while the bill date's rates load, so nothing shows or saves at another day's rates
   const rates = r?.rates ?? null;
   const product = new Map(setup.products.map((p) => [p.id, p]));
   const groupName = (id: number | null) => setup.groups.find((g) => g.id === id)?.name ?? null;

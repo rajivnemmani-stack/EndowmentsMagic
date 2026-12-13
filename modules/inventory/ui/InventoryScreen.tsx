@@ -414,7 +414,7 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
   const filled = products.filter((p) => Number(row(p.id).qty) > 0);
   const missingCost = filled.filter((p) => row(p.id).cost.trim() === "");
   const value = filled.reduce((s, p) => s + Number(row(p.id).qty) * Number(row(p.id).cost || 0), 0);
-  const { data: past, reload: reloadPast } = useJson<{ entries: { docNo: string; date: string; products: number; value: number; undone: boolean; canUndo: boolean }[] }>("/api/inventory/opening");
+  const { data: past, reload: reloadPast } = useJson<{ entries: { docNo: string; date: string; products: string[]; value: number; undone: boolean; canUndo: boolean }[] }>("/api/inventory/opening");
   async function undo(docNo: string) {
     if (!window.confirm(tr("Take back this opening stock? Use this only if it was entered by mistake."))) return;
     setErr(null);
@@ -427,7 +427,10 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
     }
   }
   const inStock = (id: number) => stock.find((r) => r.itemId === id)?.onHand ?? 0;
-  const set = (id: number, k: "qty" | "cost", v: string) => setRows({ ...rows, [id]: { ...row(id), [k]: v.replace(/[^0-9.]/g, "") } });
+  const set = (id: number, k: "qty" | "cost", v: string) => {
+    setErr(null); // the problem shown was about what is being corrected now
+    setRows({ ...rows, [id]: { ...row(id), [k]: v.replace(/[^0-9.]/g, "") } });
+  };
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -492,7 +495,10 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
             <ul className="divide-y divide-neutral-100 rounded-lg border border-neutral-200 text-sm" data-testid="opening-past">
               {past.entries.map((e) => (
                 <li key={e.docNo} className={`flex items-center gap-3 px-3 py-2 ${e.undone ? "text-neutral-400 line-through" : ""}`}>
-                  <span className="min-w-0 flex-1">{formatDay(e.date, locale)} · {e.products === 1 ? tr("1 product") : tr("{n} products", { n: e.products })}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block">{formatDay(e.date, locale)}</span>
+                    <span className="block truncate text-xs text-neutral-500" title={e.products.map((n) => tr(n)).join(", ")}>{e.products.map((n) => tr(n)).join(", ")}</span>
+                  </span>
                   <span className="tabular-nums">₹{formatNumber(e.value)}</span>
                   {e.canUndo && <button type="button" onClick={() => void undo(e.docNo)} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="opening-undo">{tr("Undo")}</button>}
                 </li>

@@ -250,10 +250,10 @@ export async function addOpeningStock(tx: Tx, me: Actor, input: z.infer<typeof O
 }
 
 /** Opening stock entered so far, newest first: what it was and whether it can still be undone. */
-export async function listOpeningStock(orgId: number): Promise<{ docNo: string; date: string; products: number; value: number; undone: boolean; canUndo: boolean }[]> {
+export async function listOpeningStock(orgId: number): Promise<{ docNo: string; date: string; products: string[]; value: number; undone: boolean; canUndo: boolean }[]> {
   const db = await getDb();
   const rows = await db
-    .select({ docNo: stockMoves.docNo, lotId: stockMoves.lotId, date: stockMoves.moveDate, qty: stockMoves.qty, cost: stockLots.unitCost })
+    .select({ docNo: stockMoves.docNo, lotId: stockMoves.lotId, itemId: stockMoves.itemId, date: stockMoves.moveDate, qty: stockMoves.qty, cost: stockLots.unitCost })
     .from(stockMoves)
     .innerJoin(stockLots, eq(stockLots.id, stockMoves.lotId))
     .where(and(eq(stockMoves.orgId, orgId), like(stockMoves.docNo, "OPN-%")));
@@ -264,19 +264,21 @@ export async function listOpeningStock(orgId: number): Promise<{ docNo: string; 
       ? (await db.select({ lotId: stockMoves.lotId }).from(stockMoves).where(and(eq(stockMoves.orgId, orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} not like 'OPN-%'`))).map((r) => r.lotId)
       : [],
   );
-  const docs = new Map<string, { docNo: string; date: string; lots: Set<number>; value: number; undone: boolean }>();
+  const nameOf = await itemNames(db, orgId, [...new Set(rows.map((r) => r.itemId))]);
+  const docs = new Map<string, { docNo: string; date: string; lots: Set<number>; items: Set<number>; value: number; undone: boolean }>();
   for (const r of rows) {
     const base = r.docNo.replace(/-R\d+$/, "");
-    const d = docs.get(base) ?? { docNo: base, date: r.date, lots: new Set<number>(), value: 0, undone: false };
+    const d = docs.get(base) ?? { docNo: base, date: r.date, lots: new Set<number>(), items: new Set<number>(), value: 0, undone: false };
     if (base !== r.docNo) d.undone = true;
     else {
       d.lots.add(r.lotId);
+      d.items.add(r.itemId);
       d.value = r2(d.value + Number(r.qty) * Number(r.cost ?? 0));
     }
     docs.set(base, d);
   }
   return [...docs.values()]
-    .map((d) => ({ docNo: d.docNo, date: d.date, products: d.lots.size, value: d.value, undone: d.undone, canUndo: !d.undone && ![...d.lots].some((l) => used.has(l)) }))
+    .map((d) => ({ docNo: d.docNo, date: d.date, products: [...d.items].map((i) => nameOf.get(i) ?? "?").sort(), value: d.value, undone: d.undone, canUndo: !d.undone && ![...d.lots].some((l) => used.has(l)) }))
     .sort((a, b) => (a.docNo < b.docNo ? 1 : -1));
 }
 

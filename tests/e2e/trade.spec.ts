@@ -345,6 +345,13 @@ test("trade: the past: an old balance, opening stock at cost, a bill dated last 
   const clientId = Number(new URL(page.url()).searchParams.get("customer"));
   await actAs(page, "shopstaff");
   expect((await page.request.post(`/api/bills/customers/${clientId}/old-balance`, { data: { amount: 10, asOn: today, note: null } })).status()).toBe(403);
+  // and staff don't get the buttons: no old balance, no opening stock
+  await page.goto(`/bills?tab=customers&customer=${clientId}`);
+  await expect(sheet.getByTestId("customer-bill")).toBeVisible();
+  await expect(sheet.getByTestId("customer-old")).toHaveCount(0);
+  await page.goto("/inventory");
+  await expect(page.getByTestId("inv-tab-finished_good")).toBeVisible();
+  await expect(page.getByTestId("btn-opening")).toHaveCount(0);
   await actAs(page, "trader");
 
   // the stock he already had, at what it cost: 1000 dozen Gangajal at ₹60, dated before the bill
@@ -354,7 +361,12 @@ test("trade: the past: an old balance, opening stock at cost, a bill dated last 
   await of.locator('input[name="date"]').fill(addDays(lastWeek, -1));
   const row = of.getByTestId("opening-row-Gangajal");
   await row.locator('input[name^="qty-"]').fill("1000");
+  // without what it cost, profit would be wrong: it asks for it
+  await expect(of.getByTestId("opening-save")).toHaveText("Add stock of 1 product");
+  await of.getByTestId("opening-save").click();
+  await expect(of.getByRole("alert")).toHaveText("Enter what one doz of Gangajal cost you");
   await row.locator('input[name^="cost-"]').fill("60");
+  await expect(of.getByRole("alert")).toHaveCount(0);
   await expect(of.getByTestId("opening-save")).toHaveText("Add stock of 1 product (worth ₹60,000)");
   await of.getByTestId("opening-save").click();
   await expect(page.getByText("Opening stock added: 1 product, worth ₹60,000 at cost.")).toBeVisible();
@@ -369,9 +381,12 @@ test("trade: the past: an old balance, opening stock at cost, a bill dated last 
   await of.getByTestId("opening-save").click();
   expect(await onHand(r, "Goupanchakam")).toBe(goupa + 5);
   await page.getByTestId("btn-opening").click();
-  await expect(of.getByTestId("opening-past")).toContainText("₹50");
+  // newest first: the one just added is at the top
+  const typo = of.getByTestId("opening-past").locator("li").first();
+  await expect(typo).toContainText("Goupanchakam");
+  await expect(typo).toContainText("₹50");
   page.once("dialog", (d) => void d.accept());
-  await of.getByTestId("opening-past").locator("li", { hasText: "₹50" }).getByTestId("opening-undo").click();
+  await typo.getByTestId("opening-undo").click();
   await expect(page.getByText(/Opening stock OPN-.* taken back\./)).toBeVisible();
   expect(await onHand(r, "Goupanchakam")).toBe(goupa);
   expect(await profit()).toEqual(p0);

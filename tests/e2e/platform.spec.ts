@@ -28,8 +28,11 @@ test("platform: the operator creates a trading business, switches a module off f
   await expect(f.getByTestId("plan-trade")).toBeChecked();
   await f.locator('input[name="ownerName"]').fill("Suresh");
   await f.locator('input[name="ownerUsername"]').fill(username);
-  await f.locator('input[name="ownerEmail"]').fill(`${username}@example.com`);
   await f.locator('input[name="ownerPassword"]').fill("start1234");
+  // the owner needs a way to be reached; said plainly, without the field's code name
+  await f.getByTestId("biz-create").click();
+  await expect(page.getByRole("alert").first()).toHaveText("Give the owner's email or mobile number (or both)");
+  await f.locator('input[name="ownerEmail"]').fill(`${username}@example.com`);
   await f.getByTestId("biz-create").click();
   await expect(page.getByTestId("biz-done")).toContainText(`${name} is ready`);
   const detail = page.getByTestId("biz-detail");
@@ -45,6 +48,23 @@ test("platform: the operator creates a trading business, switches a module off f
   await owner.goto("/account");
   await expect(owner.getByTestId("nav-navGroupPurchases")).toBeVisible();
   expect((await owner.request.get("/api/purchases/receipts")).status()).toBe(200);
+
+  // a new business sees only itself: nothing of the other businesses on this server (the demo
+  // trader's products, customers, vendor and people; the demo temple), on any screen's data
+  const me = (await (await owner.request.get("/api/auth/me")).json()).me;
+  expect(me.tenants.map((t: { name: string }) => t.name)).toEqual([name]);
+  const others = ["Rosewater", "Gangajal", "Ramesh Pooja Stores", "Lakshmi Agencies", "Haridwar Pooja Wholesale", "Sri Pooja Traders", "Sri Demo Devasthanam", "shopstaff", '"trader"'];
+  for (const path of ["/api/masters?type=finished_good", "/api/prices", "/api/clients", "/api/customer-groups", "/api/suppliers", "/api/users", "/api/entities", "/api/bills", "/api/bills/home", "/api/bills/resellers", "/api/inventory/lots", "/api/inventory/moves", "/api/purchases/receipts", "/api/spend", "/api/accounts/vouchers", "/api/payments/overview", "/api/reports", "/api/messages", "/api/auth/me"]) {
+    const res = await owner.request.get(path);
+    expect(res.status(), path).toBe(200);
+    const text = await res.text();
+    for (const w of others) expect(text, `${path} shows ${w} from another business`).not.toContain(w);
+  }
+  await owner.goto("/inventory");
+  await expect(owner.getByTestId("org-name")).toHaveText(name);
+  await owner.waitForLoadState("networkidle");
+  await expect(owner.getByText("Products", { exact: true }).first()).toBeVisible();
+  await expect(owner.locator("body")).not.toContainText("Rosewater");
 
   // Purchases off: gone from the owner's menu, and its API refuses
   await detail.getByTestId("mod-row-purchases").click();
@@ -164,4 +184,22 @@ test("platform: the operator opens a business to look around, then leaves it aga
   expect(await mine()).not.toContain(trade.name);
   // leaving again: not working there any more
   expect((await page.request.post(`/api/platform/businesses/${trade.id}/leave`, { data: {} })).status()).toBe(409);
+});
+
+test("users: a new person is added to the business on screen, as Staff unless chosen otherwise; the operator is pointed to + New business", async ({ page }) => {
+  // the trader's own owner: the business is named, the role starts at Staff, no platform hint
+  await actAs(page, "trader");
+  await page.goto("/users");
+  await page.getByTestId("new-user").click();
+  const where = page.getByTestId("user-form-where");
+  await expect(where).toContainText("Adds a person to Sri Pooja Traders (demo)");
+  await expect(where).not.toContainText("New business");
+  await expect(page.getByTestId("user-form").locator('select[name="role"] option:checked')).toHaveText("Staff");
+
+  // the operator, working in a business: the same, plus the way to give someone a business of their own
+  await actAs(page, "admin");
+  await page.goto("/users");
+  await page.getByTestId("new-user").click();
+  await expect(where).toContainText("Adds a person to Sri Demo Devasthanam");
+  await expect(where.getByRole("link", { name: "+ New business" })).toHaveAttribute("href", "/platform");
 });

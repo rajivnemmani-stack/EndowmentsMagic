@@ -222,4 +222,6 @@ export const admin: Dictionary = {
   "Everything: bills, money received, prices, profit, people and settings": "అన్నీ: బిల్లులు, వచ్చిన డబ్బు, ధరలు, లాభం, వ్యక్తులు, సెట్టింగ్‌లు",
   "Makes bills, checks stock and records stock bought. Can't take money, see profit, change prices or add people": "బిల్లులు చేస్తారు, నిల్వ చూస్తారు, కొన్న సరుకు నమోదు చేస్తారు. డబ్బు తీసుకోలేరు, లాభం చూడలేరు, ధరలు మార్చలేరు, వ్యక్తులను చేర్చలేరు",
   "Sees everything, including reports and profit, and changes nothing (for an accountant)": "నివేదికలు, లాభంతో సహా అన్నీ చూస్తారు, ఏమీ మార్చలేరు (అకౌంటెంట్ కోసం)",
+  "Adds a person to {name}. They will see this business's data, as far as their role allows.": "{name} లో ఒక వ్యక్తిని చేరుస్తుంది. వారి పాత్ర అనుమతించినంత వరకు ఈ వ్యాపారం వివరాలు వారికి కనిపిస్తాయి.",
+  "For someone with a business of their own, use {link} instead.": "సొంత వ్యాపారం ఉన్నవారి కోసం, బదులుగా {link} వాడండి.",
 };

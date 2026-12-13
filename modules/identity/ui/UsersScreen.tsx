@@ -5,6 +5,7 @@ import { PERMISSIONS } from "../permissions";
 import { AccessMatrix } from "./AccessMatrix";
 import { RequirePermission, useBusiness, useSession } from "./session";
 import type { RoleDTO, UserDTO } from "../types";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 const ENTITY_COLUMNS = [msg("Temple / entity"), msg("Your role"), msg("People"), msg("Created"), ""];
@@ -157,7 +158,8 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
     displayName: user?.displayName ?? "",
     phone: user?.phone ?? "",
     email: user?.email ?? "",
-    roleId: user?.roleId ?? roles.find((r) => r.code === "clerk")?.id ?? roles[0]?.id ?? 0,
+    // a new person starts with the least they can work with (Staff / Clerk), never as an owner by accident
+    roleId: user?.roleId ?? roles.find((r) => r.code === "staff" || r.code === "clerk")?.id ?? roles.find((r) => r.code !== "admin")?.id ?? roles[0]?.id ?? 0,
     active: user?.active ?? true,
     password: "",
   });
@@ -170,6 +172,7 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
   const { trade } = useBusiness();
   const pickable = trade ? roles.filter((r) => r.code !== "eo" || r.id === f.roleId) : roles;
   const { w } = useBusiness();
+  const { me } = useSession();
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -206,6 +209,14 @@ function UserForm({ user, roles, isMe, onDone, onClose }: { user?: UserDTO; role
           <h2 className="font-semibold">{user ? tr("Edit {name}", { name: user.displayName }) : tr("New user")}</h2>
           <button type="button" aria-label={tr("Close")} onClick={onClose} className="text-neutral-400">×</button>
         </div>
+        {!user && me && (
+          <div className="space-y-1 rounded-md bg-orange-50 px-3 py-2 text-sm text-orange-900" data-testid="user-form-where">
+            <p>{fillNodes(tr("Adds a person to {name}. They will see this business's data, as far as their role allows."), { name: <b>{me.entity.name}</b> })}</p>
+            {me.isPlatformAdmin && (
+              <p>{fillNodes(tr("For someone with a business of their own, use {link} instead."), { link: <Link href="/platform" className="font-semibold underline">{tr("+ New business")}</Link> })}</p>
+            )}
+          </div>
+        )}
         <label className="block text-sm">
           <span className="mb-1 block text-neutral-600">{tr("Full name *")}</span>
           <input autoFocus required value={f.displayName} onChange={(e) => setF({ ...f, displayName: e.target.value })} className={inputClass} name="displayName" />

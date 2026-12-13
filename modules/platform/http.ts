@@ -17,7 +17,10 @@ export async function body<T extends z.ZodType>(req: Request, schema: T, max = M
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    throw new ApiError(400, "invalid", `${issue.path.join(".") || "body"}: ${issue.message}`);
+    // our own messages are sentences for people ("Give the owner's email..."): shown as they are.
+    // zod's built-in ones ("Invalid input: expected string") only make sense with the field named.
+    const builtIn = /^(Invalid|Too (small|big)|Unrecognized|Expected|Required)\b/.test(issue.message);
+    throw new ApiError(400, "invalid", builtIn ? `${issue.path.join(".") || "body"}: ${issue.message}` : issue.message);
   }
   return parsed.data;
 }

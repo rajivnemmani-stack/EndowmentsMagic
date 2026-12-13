@@ -30,4 +30,5 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
   - changes deploy settings (`render.yaml`, environment variables),
   - can only go green by skipping or weakening a test.
 - Never test against the live business; use the demo trader that `npm run dev` opens.
-- Merging does not deploy: Render deploys by hand from `main`.
+- Merging does not deploy. This app runs on Render (`render.yaml`, auto-deploy off) with its database on Neon.
+- After a merge, give the person a one-line heads-up: what's in it, whether to deploy now, and anything risky (a migration that runs against the live data on start, a new environment variable). Deploy only when they say so, then check the live app is up (`/login` is the health check) and report in one line.

@@ -14,8 +14,15 @@ export interface Setup {
 }
 export interface Product {
   id: number;
+  /** with its size, "Rose water 500 ml" */
   name: string;
   nameLocal: string | null;
+  /** the product its sizes share, "Rose water" */
+  baseName: string;
+  /** "500 ml"; null = one size */
+  size: string | null;
+  /** to show sizes smallest first (in ml or g) */
+  sizeRank: number;
   unit: string;
   allowDecimal: boolean;
   onHand: number;

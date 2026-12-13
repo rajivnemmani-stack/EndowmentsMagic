@@ -9,3 +9,5 @@ export { api, useMasters } from "./ui/useMasters";
 export type { Masters } from "./ui/useMasters";
 export { matchItem } from "./match";
 export type { MasterPanels } from "./ui/ItemsScreen";
+export { productKey, SIZE_UNITS, sizedName, sizeInName, sizeLabel, withoutSize } from "./size";
+export type { SizeUnit } from "./size";

@@ -8,6 +8,8 @@ import type { SupplierDTO } from "@/modules/parties/client";
 import { CategoriesTab } from "./CategoriesTab";
 import { StorageTab } from "./StorageTab";
 import { UnitsTab } from "./UnitsTab";
+import { ProductsTab } from "./ProductsTab";
+import { productKey } from "../size";
 import { api, useMasters, type Masters } from "./useMasters";
 
 import { SECTIONS, TRADE_SECTIONS, type Section } from "./sections";
@@ -33,6 +35,8 @@ function MastersBody({ section, panels }: { section: Section; panels?: MasterPan
   // a trader keeps just what he sells and its prices; materials, units and storage are a temple's
   const sections = (Object.keys(SECTIONS) as Section[]).filter((k) => kind === "temple" || TRADE_SECTIONS.includes(k));
   const label = (k: Section) => (k === "finished-goods" ? w("productsTab") : tr(SECTIONS[k].label));
+  // a trader counts products, not each of their sizes
+  const count = (list: { baseName: string; itemType: string }[]) => (kind === "trade" ? new Set(list.map((i) => (i.itemType === "finished_good" ? productKey(i.baseName) : i.baseName))).size : list.length);
   if (error) return <div role="alert" className="p-8 text-red-700">{tr("Could not load: {error}", { error: tr(error) })}</div>;
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-neutral-50">
@@ -43,7 +47,7 @@ function MastersBody({ section, panels }: { section: Section; panels?: MasterPan
             <Link href={`/masters/${k}`} aria-current={k === section ? "page" : undefined}
               className={`whitespace-nowrap rounded-full px-3 py-1 ${k === section ? "bg-brand font-semibold text-white" : "text-neutral-700 hover:bg-neutral-100"}`}>
               {label(k)}
-              {data && SECTIONS[k].itemType && <span className="ml-1 opacity-70">{data.items.filter((it) => it.itemType === SECTIONS[k].itemType && it.active).length}</span>}
+              {data && SECTIONS[k].itemType && <span className="ml-1 opacity-70">{count(data.items.filter((it) => it.itemType === SECTIONS[k].itemType && it.active))}</span>}
             </Link>
           </span>
         ))}
@@ -70,7 +74,9 @@ type SetData = React.Dispatch<React.SetStateAction<Masters | null>>;
 function ItemMaster({ data, setData, itemType, section, readOnly }: { data: Masters; setData: SetData; itemType: ItemType; section: Section; readOnly: boolean }) {
   const [view, setView] = useState<"items" | "categories">("items");
   const { tr } = useI18n();
-  const { w } = useBusiness();
+  const { w, trade } = useBusiness();
+  // a trader's products come in sizes (Rose water 50 ml, 500 ml): one product, its sizes together
+  const sized = trade && itemType === "finished_good";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-4 border-b border-neutral-200 bg-white px-4 py-1.5 text-sm">
@@ -85,7 +91,7 @@ function ItemMaster({ data, setData, itemType, section, readOnly }: { data: Mast
         </div>
       </div>
       {view === "items" ? (
-        <ItemsTab data={data} setData={setData} itemType={itemType} labels={SECTIONS[section]} readOnly={readOnly} />
+        sized ? <ProductsTab data={data} setData={setData} readOnly={readOnly} /> : <ItemsTab data={data} setData={setData} itemType={itemType} labels={SECTIONS[section]} readOnly={readOnly} />
       ) : (
         <CategoriesTab data={data} setData={setData} itemType={itemType} readOnly={readOnly} />
       )}

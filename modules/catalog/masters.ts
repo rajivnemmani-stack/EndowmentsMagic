@@ -7,6 +7,7 @@ import { itemCategories, items, storageLocations, units } from "./schema";
 import { listSuppliers, partyFact } from "@/modules/parties";
 import { listItems, listUnits } from "./queries";
 import type { CategoryDTO, ItemDTO, StorageDTO, UnitDTO } from "./types";
+import { SIZE_UNITS, sizedName } from "./size";
 import type { OrgDTO } from "@/modules/platform/client";
 import type { SupplierDTO } from "@/modules/parties/client";
 
@@ -41,11 +42,18 @@ export const ItemInput = z.object({
   /** materials: usual purchase price per unit (₹) and supplier */
   purchasePrice: z.number().min(0).max(10_000_000).nullable().default(null),
   preferredSupplierId: z.number().int().positive().nullable().default(null),
-});
+  /** pack size of this item (500 ml); `name` is then the product ("Rose water") */
+  size: z.number().positive("Size: more than 0").max(100_000).nullable().default(null),
+  sizeUnit: z.enum(SIZE_UNITS).nullable().default(null),
+}).refine((i) => (i.size === null) === (i.sizeUnit === null), { message: "Size: enter how much and pick ml, L, g or kg", path: ["size"] });
 
-/** numeric columns are strings in the driver */
+/** numeric columns are strings in the driver; a size is part of the name everything shows */
 const toRow = (i: z.infer<typeof ItemInput>) => ({
   ...i,
+  name: sizedName(i.name, i.size, i.sizeUnit),
+  nameLocal: i.nameLocal ? sizedName(i.nameLocal, i.size, i.sizeUnit) : null,
+  baseName: i.size === null ? null : i.name.trim(),
+  size: i.size === null ? null : String(i.size),
   purchasePrice: i.purchasePrice === null ? null : String(i.purchasePrice),
 });
 

@@ -4,6 +4,7 @@ import { type Action, defineAction, registry, type Snapshot, submit } from "@/mo
 import type { Actor } from "@/modules/identity";
 import { ApiError, getDb, idempotencyKey } from "@/modules/platform";
 import { formatRupees } from "@/modules/platform/client";
+import { sizedName, withoutSize } from "@/modules/catalog/client";
 import { CategoryInput, createCategory, createItem, createStorage, createUnit, deleteCategory, deleteItem, ItemInput, itemsForAdmin, reorderItems, StorageInput, UnitInput, updateCategory, updateItem, updateStorage, updateUnit } from "@/modules/catalog";
 import { ClientInput, createClient, createSupplier, listClientGroups, listClients, listSuppliers, SupplierInput, updateClient, updateSupplier } from "@/modules/parties";
 import { cancelDue, changeDueDate, getDue } from "@/modules/payments";
@@ -38,8 +39,8 @@ type ItemFields = z.infer<typeof ItemInput>;
 
 function itemSnap(m: Masters, i: ItemFields): Snapshot {
   return {
-    Name: i.name,
-    "Local name": i.nameLocal ?? null,
+    Name: sizedName(i.name, i.size, i.sizeUnit),
+    "Local name": i.nameLocal ? sizedName(i.nameLocal, i.size, i.sizeUnit) : null,
     Code: i.code ?? null,
     Type: TYPE[i.itemType],
     Category: nameIn(m.categories, i.categoryId),
@@ -52,14 +53,15 @@ function itemSnap(m: Masters, i: ItemFields): Snapshot {
   };
 }
 const itemOf = (m: Masters, itemId: number) => m.items.find((i) => i.id === itemId) ?? notFound("Item");
-const asItemFields = (i: Masters["items"][number]): ItemFields => ({ ...i, sortOrder: undefined });
+// what the form sends: the product name, without its size
+const asItemFields = (i: Masters["items"][number]): ItemFields => ({ ...i, name: i.size === null ? i.name : i.baseName, nameLocal: i.nameLocal === null ? null : withoutSize(i.nameLocal, i.size, i.sizeUnit), sortOrder: undefined });
 
 const itemCreate = defineAction({
   code: "catalog.item.create",
   operation: "create",
   permission: "masters.edit",
   schema: ItemInput,
-  describe: async (me, input) => ({ title: `New ${TYPE[input.itemType].toLowerCase()}: ${input.name}`, ref: `new-item:${input.name.toLowerCase()}`, before: null, after: itemSnap(await itemsForAdmin(me), input) }),
+  describe: async (me, input) => ({ title: `New ${TYPE[input.itemType].toLowerCase()}: ${sizedName(input.name, input.size, input.sizeUnit)}`, ref: `new-item:${sizedName(input.name, input.size, input.sizeUnit).toLowerCase()}`, before: null, after: itemSnap(await itemsForAdmin(me), input) }),
   apply: async (me, input) => ({ item: await createItem(me, input) }),
 });
 

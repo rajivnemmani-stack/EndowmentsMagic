@@ -4,6 +4,7 @@ import { todayIST } from "@/modules/platform/client";
 import { guarded } from "@/modules/identity";
 import { customerRows } from "@/modules/billing";
 import { listItems } from "@/modules/catalog";
+import { sizeLabel } from "@/modules/catalog/client";
 import { listAccounts } from "@/modules/finance";
 import { stockOverview } from "@/modules/inventory";
 import { listClientGroups } from "@/modules/parties";
@@ -24,7 +25,7 @@ const load = guarded("billing.view", async (_req, me) => {
   return {
     customers,
     groups,
-    products: products.map((p) => ({ id: p.id, name: p.name, nameLocal: p.nameLocal, unit: p.unit, allowDecimal: p.allowDecimal, onHand: onHand.get(p.id) ?? 0, listPrice: standard[p.id] ?? null })),
+    products: products.map((p) => ({ id: p.id, name: p.name, nameLocal: p.nameLocal, baseName: p.baseName, size: sizeLabel(p.size, p.sizeUnit) || null, sizeRank: (p.size ?? 0) * (p.sizeUnit === "l" || p.sizeUnit === "kg" ? 1000 : 1), unit: p.unit, allowDecimal: p.allowDecimal, onHand: onHand.get(p.id) ?? 0, listPrice: standard[p.id] ?? null })),
     cashAccounts: accounts.filter((a) => a.isCash && a.active).map((a) => ({ id: a.id, name: a.name })),
   };
 });

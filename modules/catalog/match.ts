@@ -28,12 +28,25 @@ function levenshtein(a: string, b: string): number {
   return prev[b.length];
 }
 
-function similarity(a: string, b: string): number {
-  const x = normalizeName(a);
-  const y = normalizeName(b);
+function closeness(x: string, y: string): number {
   if (!x || !y) return 0;
   if (x === y) return 1;
   return 1 - levenshtein(x, y) / Math.max(x.length, y.length);
+}
+
+/** the words in any order: "500 ml rose water", "rose water 500ml" and "Rose water 500 ml" are one product */
+function wordsSorted(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/(\d)([a-z])/g, "$1 $2")
+    .split(/[^\p{L}\p{M}\p{N}.]+/u)
+    .filter(Boolean)
+    .sort()
+    .join(" ");
+}
+
+function similarity(a: string, b: string): number {
+  return Math.max(closeness(normalizeName(a), normalizeName(b)), closeness(normalizeName(wordsSorted(a)), normalizeName(wordsSorted(b))));
 }
 
 /** Best item for free text read off a sheet, or null if nothing is close enough. */

@@ -447,3 +447,98 @@ test("trade: the past: an old balance, opening stock at cost, a bill dated last 
   expect(res.status()).toBe(422);
   expect((await res.json()).message).toContain("Stock → Opening stock");
 });
+
+test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml …' product made sized, and a bill of both sizes", async ({ page }) => {
+  await actAs(page, "trader");
+  const r = page.request;
+  const tag = Math.random().toString(36).slice(2, 6);
+  const base = `Rose water ${tag}`;
+  const today = todayIST();
+
+  // one product, two sizes, each with its own unit, price and cost
+  await page.goto("/masters/finished-goods");
+  await page.getByTestId("new-item").click();
+  const form = page.getByTestId("item-form");
+  await form.locator('input[name="name"]').fill(base);
+  const size = (n: number) => form.getByTestId("size-row").nth(n);
+  await size(0).locator('input[name="size"]').fill("500");
+  await size(0).locator('select[name="soldBy"]').selectOption({ label: "Pieces" });
+  await size(0).locator('input[name="price"]').fill("30");
+  await size(0).locator('input[name="cost"]').fill("20");
+  await form.getByTestId("size-add").click();
+  await size(1).locator('input[name="size"]').fill("500");
+  await form.getByTestId("item-save").click();
+  // the same size twice is caught before anything is saved
+  await expect(form.getByRole("alert")).toHaveText("500 ml is there twice. Change one, or untick Still selling on one.");
+  await size(1).locator('input[name="size"]').fill("100");
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await size(1).locator('select[name="soldBy"]').selectOption({ label: "Dozens" });
+  await size(1).locator('input[name="price"]').fill("84");
+  await size(1).locator('input[name="cost"]').fill("60");
+  await form.getByTestId("item-save").click();
+  await expect(page.getByRole("status")).toHaveText(`Saved ${base}.×`);
+  // one row, its sizes smallest first, with their prices
+  const row = page.getByTestId(`product-row-${base}`);
+  await expect(row).toHaveCount(1);
+  await expect(row.getByTestId("product-sizes")).toHaveText(/100 ml · doz · ₹84\s*500 ml · pcs · ₹30/);
+
+  // a product made before sizes, "500 ml Gulab": the size comes out of the name in one tap
+  const gulab = `Gulab ${tag}`;
+  const units = (await (await r.get("/api/masters")).json()).units as { id: number; code: string }[];
+  const pcs = units.find((u) => u.code === "pcs")!.id;
+  expect((await r.post("/api/items", { data: { itemType: "finished_good", name: `500 ml ${gulab}`, unitId: pcs, categoryId: null } })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId(`product-row-500 ml ${gulab}`).click();
+  await expect(form.getByTestId("size-in-name")).toContainText(`Make it ${gulab}, size 500 ml`);
+  await form.getByTestId("size-from-name").click();
+  await expect(form.locator('input[name="name"]')).toHaveValue(gulab);
+  await form.getByTestId("item-save").click();
+  await expect(page.getByTestId(`product-row-${gulab}`).getByTestId("product-sizes")).toContainText("500 ml");
+  // a second size made on its own, under the same name, joins it
+  await page.getByTestId("new-item").click();
+  await form.locator('input[name="name"]').fill(gulab);
+  await size(0).locator('input[name="size"]').fill("1");
+  await size(0).locator('select[name="sizeUnit"]').selectOption("l");
+  await expect(form.getByTestId("joins-product")).toContainText(`Saving joins it to ${gulab}`);
+  await form.getByTestId("item-save").click();
+  await expect(page.getByTestId(`product-row-${gulab}`).getByTestId("product-sizes")).toHaveText(/500 ml.*1 L/);
+
+  // many old products at once: the list offers to make them all sizes, after showing what changes
+  const kumkum = `Kumkum ${tag}`;
+  expect((await r.post("/api/items", { data: { itemType: "finished_good", name: `${kumkum} 50 gms`, unitId: pcs, categoryId: null } })).ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId("size-tidy-open").click();
+  await expect(page.getByTestId("size-tidy-list")).toContainText(`${kumkum} 50 gms→${kumkum}50 g`);
+  await page.getByTestId("size-tidy-go").click();
+  await expect(page.getByRole("status")).toContainText(/now (a size|sizes)/);
+  await expect(page.getByTestId(`product-row-${kumkum}`).getByTestId("product-sizes")).toContainText("50 g");
+  await expect(page.getByTestId("size-tidy")).toHaveCount(0);
+
+  // stock of both rose water sizes, then the order: 24 bottles of 500 ml at 30, 10 dozen of 100 ml at 84
+  const products = (await getJson(r, "/api/bills/setup")).products as { id: number; name: string }[];
+  const idOf = (n: string) => products.find((p) => p.name === n)!.id;
+  const opened = await r.post("/api/inventory/opening", { data: { date: addDays(today, -1), lines: [{ itemId: idOf(`${base} 500 ml`), qty: 100, unitCost: 20 }, { itemId: idOf(`${base} 100 ml`), qty: 50, unitCost: 60 }] } });
+  expect(opened.ok(), await opened.text()).toBeTruthy();
+  const name = `Sizes shop ${tag}`;
+  const client = await r.post("/api/clients", { data: { name, creditDays: 30 } });
+  expect(client.ok(), await client.text()).toBeTruthy();
+  await page.goto("/bills?tab=bills");
+  await page.getByTestId("bills-new").click();
+  await page.getByTestId("customer-picker").locator('input[type="search"]').fill(name);
+  await page.getByTestId("customer-picker").getByRole("button", { name: new RegExp(name) }).click();
+  const nb = page.getByTestId("new-bill");
+  // the sizes sit together under the product
+  const card = nb.getByTestId(`pick-product-${base}`);
+  await expect(card).toContainText("100 ml");
+  await expect(card).toContainText("500 ml");
+  await addItems(page, [[`${base} 500 ml`, "24"], [`${base} 100 ml`, "10"]]);
+  await nb.getByTestId("bill-save").click();
+  const bill = page.getByTestId("bill-sheet");
+  await expect(bill.getByTestId("bill-balance")).toHaveText("₹1,560");
+  await page.evaluate(() => { (window as unknown as { open: (u: string) => void }).open = (u: string) => { (window as unknown as { sent: string }).sent = u; }; });
+  await bill.getByTestId("bill-whatsapp").click();
+  const sent = decodeURIComponent(await page.evaluate(() => (window as unknown as { sent: string }).sent));
+  expect(sent).toContain(`${base} 500 ml 30*24=720`);
+  expect(sent).toContain(`${base} 100 ml 84*10=840`);
+  expect(sent).toContain("Total 1560 rs");
+});

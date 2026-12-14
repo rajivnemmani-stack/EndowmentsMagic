@@ -3,9 +3,17 @@ import { and, asc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import type { Actor } from "@/modules/identity";
 import { ApiError, type Executor, nextDocNo, type Tx } from "@/modules/platform";
 import { r2 } from "@/modules/platform/client";
-import { partyFact } from "@/modules/parties";
+import { lockClient, partyFact } from "@/modules/parties";
 import { accountFacts, post } from "@/modules/finance";
 import { customerAdvances, duePayments, dues } from "./schema";
+
+/**
+ * One customer's money at a time: money coming in and a bill using their advance both take this
+ * first, so a payment and a bill made at the same moment always see each other.
+ */
+export async function lockCustomer(tx: Tx, orgId: number, clientId: number): Promise<void> {
+  await lockClient(tx, orgId, clientId);
+}
 
 /**
  * A customer's advance: money they paid beyond what they owed (rare, but real: paying ahead of
@@ -47,7 +55,7 @@ export async function takeAdvance(
 
 /** Use what is left of a customer's advances for their open dues. Returns how much was used. */
 export async function applyAdvances(tx: Tx, me: Actor, clientId: number): Promise<number> {
-  await tx.execute(sql`select 1 from ${customerAdvances} where ${customerAdvances.orgId} = ${me.orgId} and ${customerAdvances.clientId} = ${clientId} for update`);
+  await lockCustomer(tx, me.orgId, clientId);
   const advances = (await tx.select().from(customerAdvances).where(and(eq(customerAdvances.orgId, me.orgId), eq(customerAdvances.clientId, clientId))).orderBy(asc(customerAdvances.receivedOn), asc(customerAdvances.id)))
     .map((a) => ({ ...a, left: r2(Number(a.amount) - Number(a.used)) }))
     .filter((a) => a.left > 0);

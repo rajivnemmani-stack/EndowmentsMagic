@@ -285,9 +285,9 @@ async function confirmDraft(me: Actor, d: Draft): Promise<string> {
         channel: "whatsapp",
         to: client.phone,
         toName: client.name,
-        body: billMessage({ lines: saved.lines, total: r.total, docNo: r.docNo }, earlier),
+        body: billMessage({ lines: saved.lines, total: r.total, docNo: r.docNo, fromAdvance: saved.fromAdvance, advanceLeft: st.advance }, earlier),
         template: process.env.WHATSAPP_BILL_TEMPLATE || null,
-        templateParams: process.env.WHATSAPP_BILL_TEMPLATE ? [client.name, r.docNo, String(r.total), String(st.balance)] : null,
+        templateParams: process.env.WHATSAPP_BILL_TEMPLATE ? [client.name, r.docNo, String(r.total), String(Math.max(st.balance, 0))] : null,
         ref: r.docNo,
         dedupeKey: `bill:${me.orgId}:${r.docNo}`,
       });

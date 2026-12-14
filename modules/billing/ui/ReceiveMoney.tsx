@@ -49,12 +49,14 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
   const today = todayIST();
   const { data, reload } = useJson<{ statement: CustomerStatementDTO }>(`/api/bills/customers/${client.id}`);
   const [f, setF] = useState({ amount: "", paidOn: today, cashAccountId: String(setup.cashAccounts[0]?.id ?? ""), ref: "" });
-  const [choose, setChoose] = useState(false);
+  const [chooseOn, setChoose] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   if (!data) return <Loading />;
   const st = data.statement;
+  // ticking bills only means something while there are bills to tick
+  const choose = chooseOn && st.open.length > 0;
   const order = choose ? st.open.filter((o) => picked.includes(o.dueId)) : st.open;
   const limit = order.reduce((s, o) => s + o.balance, 0);
   const amt = Number(f.amount);
@@ -87,6 +89,7 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
       });
       setF({ ...f, amount: "", ref: "" });
       setPicked([]);
+      setChoose(false);
       await reload();
       onSaved();
     } catch (x) {

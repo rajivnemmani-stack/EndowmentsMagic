@@ -104,6 +104,64 @@ test("a bill cancelled while stock is below zero puts the stock back to where it
   expect(await profit(s)).toEqual({ sales: 0, cost: 0 });
 });
 
+/** Stock bought from a vendor, paid in cash: [qty, rate] lines of the shop's product. */
+async function buy(s: Shop, lines: [number, number][]) {
+  const name = `Agency ${s.tag}`;
+  let v = ((await getJson(s.r, "/api/suppliers")).suppliers as { id: number; name: string }[]).find((x) => x.name === name);
+  if (!v) {
+    expect((await s.r.post("/api/suppliers", { data: { name } })).ok()).toBeTruthy();
+    v = ((await getJson(s.r, "/api/suppliers")).suppliers as { id: number; name: string }[]).find((x) => x.name === name)!;
+  }
+  const got = await s.r.post("/api/purchases/receipts", { data: { source: "vendor", supplierId: v.id, receivedOn: todayIST(), paid: "cash", lines: lines.map(([qty, rate]) => ({ itemId: s.productId, qty, rate, expiryDate: null, lotNo: null })) } });
+  expect(got.ok(), await got.text()).toBeTruthy();
+}
+const stockWorth = async (s: Shop) => ((await getJson(s.r, "/api/inventory/stock?type=finished_good")).stock as { itemId: number; value: number | null }[]).find((x) => x.itemId === s.productId)?.value ?? 0;
+/** A bill through the API (the screen is tested above); allowShort as "Save anyway". */
+async function billApi(s: Shop, qty: number, allowShort = false): Promise<number> {
+  const res = await s.r.post("/api/bills", { data: { clientId: s.customerId, billDate: todayIST(), dueDate: null, notes: null, lines: [{ itemId: s.productId, qty, rate: null }], ...(allowShort ? { allowShort: true } : {}) } });
+  expect(res.ok(), await res.text()).toBeTruthy();
+  return (await res.json()).id;
+}
+const cancelApi = async (s: Shop, id: number) => expect((await s.r.post(`/api/bills/${id}/cancel`, { data: { reason: "wrong bill" } })).ok()).toBeTruthy();
+
+test("stock costs stay right: a short bill cancelled after what was bought filled it; stock put back fills a short; two purchases fill it once each", async ({ page }) => {
+  const s = await newShop(page);
+  // 12 sold with 10 in stock, then 20 bought at 22: the 2 really cost 22 (+₹4)
+  const b1 = await billApi(s, 12, true);
+  await buy(s, [[20, 22]]);
+  expect(await profit(s)).toEqual({ sales: 360, cost: -244 });
+  // the bill was wrong: everything goes back as if it never happened, the 20 at what they cost
+  await cancelApi(s, b1);
+  expect(await onHand(s)).toBe(30);
+  expect(await stockWorth(s)).toBe(10 * 20 + 20 * 22);
+  expect(await profit(s)).toEqual({ sales: 0, cost: 0 });
+
+  // 25 sold (5 short), then an earlier bill of 10 is cancelled: its 10 fill the 5
+  const s2 = await newShop(page);
+  const b2 = await billApi(s2, 4);
+  await billApi(s2, 11, true);
+  expect(await onHand(s2)).toBe(-5);
+  await cancelApi(s2, b2);
+  expect(await onHand(s2)).toBe(-1);
+  // the app and the server agree: 1 short, so even 1 more warns
+  const tooMany = await s2.r.post("/api/bills", { data: { clientId: s2.customerId, billDate: todayIST(), dueDate: null, notes: null, lines: [{ itemId: s2.productId, qty: 1, rate: null }] } });
+  expect(tooMany.status()).toBe(422);
+  await buy(s2, [[1, 20]]);
+  expect(await onHand(s2)).toBe(0);
+  expect(await stockWorth(s2)).toBe(0);
+
+  // 30 sold (20 short at 20), then 10 bought at 22 and 10 at 25: +₹20 and +₹50, once each
+  const s3 = await newShop(page);
+  await billApi(s3, 30, true);
+  expect(await profit(s3)).toEqual({ sales: 900, cost: -600 });
+  await buy(s3, [[10, 22]]);
+  expect(await profit(s3)).toEqual({ sales: 900, cost: -620 });
+  await buy(s3, [[10, 25]]);
+  expect(await onHand(s3)).toBe(0);
+  expect(await stockWorth(s3)).toBe(0);
+  expect(await profit(s3)).toEqual({ sales: 900, cost: -670 });
+});
+
 test("money beyond what a customer owes is kept as their advance and pays their next bill; cancelling that bill gives it back", async ({ page }) => {
   test.setTimeout(120_000);
   const s = await newShop(page);
@@ -307,6 +365,21 @@ test("on WhatsApp: a bill for more than the stock goes through with a note; mone
 
   // owes nothing, no amount: it asks for the amount rather than guessing
   expect(await say(`${s.customer} paid full`)).toContain("To keep money as their advance, say the amount");
+
+  // a customer on WhatsApp with money ahead: the bill they get says it is paid, not "please make payment"
+  const ganesh = `Ganesh Stores ${s.tag}`;
+  const phone = `+9191${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
+  expect((await s.r.post("/api/clients", { data: { name: ganesh, creditDays: 30, phone, whatsappOptIn: true } })).ok()).toBeTruthy();
+  await say(`${ganesh} paid 100`);
+  await say("YES");
+  expect(await say(`bill ${ganesh}: 2 Kumkum ${s.tag}`)).toContain("Reply YES");
+  expect(await say("YES")).toContain("has ₹40.00 paid ahead");
+  const outbox = (await getJson(s.r, "/api/messages")).outbox as { to: string; body: string }[];
+  // stored as WhatsApp addresses them: digits only
+  const toThem = outbox.find((m) => m.to === phone.slice(1))!;
+  expect(toThem.body).toContain("Paid from your advance 60 rs");
+  expect(toThem.body).toContain("Advance left for your next bill 40 rs");
+  expect(toThem.body).not.toContain("Please make payment");
 });
 
 test("on a phone: the stock warning, the advance note and the owner's OK box fit the screen", async ({ page }) => {

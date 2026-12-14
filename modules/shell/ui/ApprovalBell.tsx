@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 import { useApprovalSummary } from "@/modules/approvals/client";
 import { useBusiness, useSession } from "@/modules/identity/client";
-import { formatDateTime, useI18n } from "@/modules/platform/client";
+import { APPROVALS_CHANGED, formatDateTime, useI18n } from "@/modules/platform/client";
 import { useDismiss } from "./useDismiss";
 
 /**
@@ -70,7 +70,7 @@ export function ApprovalBell() {
             return trade && !decider ? (
               <div key={l.id} role="menuitem" className="border-b border-neutral-50 px-3 py-2" data-testid={`ap-item-${l.id}`}>{body}</div>
             ) : (
-              <Link key={l.id} role="menuitem" href={where(l.id)} onClick={close} className="block border-b border-neutral-50 px-3 py-2 hover:bg-orange-50" data-testid={`ap-item-${l.id}`}>
+              <Link key={l.id} role="menuitem" href={where(l.id)} onClick={() => { close(); if (trade) window.dispatchEvent(new Event(APPROVALS_CHANGED)); }} className="block border-b border-neutral-50 px-3 py-2 hover:bg-orange-50" data-testid={`ap-item-${l.id}`}>
                 {body}
               </Link>
             );

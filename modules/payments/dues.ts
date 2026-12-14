@@ -7,7 +7,7 @@ import { addDays, r2 } from "@/modules/platform/client";
 import { clientsById, partyFact, partyFacts, type PartyKind } from "@/modules/parties";
 import { accountFacts, post, reverse, voucherNumbers } from "@/modules/finance";
 import { creditScore, type CreditScore } from "./credit";
-import { releaseAdvances, takeAdvance, applyAdvances } from "./advances";
+import { applyAdvances, lockCustomer, releaseAdvances, takeAdvance } from "./advances";
 import { duePayments, duePromises, dues } from "./schema";
 import type { DueDTO, DueDirection, DueStatus } from "./types";
 
@@ -236,6 +236,7 @@ export type CustomerPaymentResult = { applied: { dueId: number; docNo: string; o
  * advance, for their next bills.
  */
 export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<typeof CustomerPaymentInput>): Promise<CustomerPaymentResult> {
+  await lockCustomer(tx, me.orgId, input.clientId);
   const open = await tx
     .select()
     .from(dues)

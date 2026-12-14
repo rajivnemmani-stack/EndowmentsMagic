@@ -181,7 +181,8 @@ export async function decide(me: Actor, id: number, approve: boolean, note: stri
   const decided = { decidedBy: me.id, decidedByName: me.displayName, decidedAt: new Date(), decisionNote: text };
 
   if (!approve) {
-    if (!text || text.length < 3) throw new ApiError(400, "note_required", "Please say why it is rejected");
+    // a shop's owner just says Not OK; with approvals in use, the reason is part of the record
+    if (approvalsOn(me) && (!text || text.length < 3)) throw new ApiError(400, "note_required", "Please say why it is rejected");
     await db.transaction(async (tx) => {
       const [row] = await tx.update(approvalRequests).set({ status: "rejected", ...decided }).where(and(eq(approvalRequests.id, id), eq(approvalRequests.status, "pending"))).returning({ id: approvalRequests.id });
       if (!row) throw new ApiError(409, "decided", "This request has already been decided");

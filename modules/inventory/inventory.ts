@@ -194,31 +194,70 @@ export async function stockIn(
   await lockItems(tx, [it.id]);
   const lot = await newLot(tx, me, it, { receivedOn: input.date, storageId: input.storageId, lotNo: input.lotNo, expiryDate: input.expiryDate, unitCost: input.unitCost });
   await insertMoves(tx, me, [{ lotId: lot.id, itemId: it.id, type: "receipt", qty: input.qty, date: input.date, doc: input.doc, note: input.note }]);
-  await coverShortSales(tx, me, { lotId: lot.id, itemId: it.id, qty: input.qty, date: input.date, doc: input.doc });
+  await coverShort(tx, me, [it.id], input.date);
   return { lotId: lot.id, lotNo: lot.lotNo };
 }
 
 /**
- * Stock that arrives first covers what was sold before it was entered (a shop that billed more
- * than the app knew of): the short batch is filled from the new one. That stock was costed at the
- * expected cost when it was sold; the difference to what it really cost goes to the cost of goods.
+ * Stock that arrives (bought, put back, counted up) first covers what was sold before it was
+ * entered (a shop that billed more than the app knew of): each short batch is filled from the
+ * usable batches, earliest expiry first. The goods were costed at the expected cost when sold;
+ * the difference to what they really cost goes to the cost of goods.
+ *
+ * Each fill is its own document per short batch, "CV-<batch>-<n>", so it can be undone exactly
+ * when the bill that sold short is cancelled (uncoverShort).
  */
-async function coverShortSales(tx: Tx, me: Actor, o: { lotId: number; itemId: number; qty: number; date: string; doc: string }) {
-  const short = (await lotBalances(tx, me.orgId, [o.itemId])).filter((l) => l.balance < 0).sort((a, b) => a.receivedOn.localeCompare(b.receivedOn) || a.id - b.id);
-  if (!short.length) return;
-  const doc = `${o.doc}-F${o.itemId}`;
-  let left = q3(o.qty);
-  const rows: Move[] = [];
-  for (const l of short) {
-    if (left <= 0) break;
-    const x = q3(Math.min(left, -l.balance));
-    const date = o.date > l.receivedOn ? o.date : l.receivedOn;
-    rows.push({ lotId: o.lotId, itemId: o.itemId, type: "adjustment", qty: -x, date, doc, note: "Covers stock sold before it was entered" });
-    rows.push({ lotId: l.id, itemId: o.itemId, type: "adjustment", qty: x, date, doc, note: "Covered by stock that came in" });
-    left = q3(left - x);
+async function coverShort(tx: Tx, me: Actor, itemIds: number[], date: string) {
+  const ids = [...new Set(itemIds)];
+  if (!ids.length) return;
+  const lots = await lotBalances(tx, me.orgId, ids);
+  for (const itemId of ids) {
+    const short = lots.filter((l) => l.itemId === itemId && l.balance < 0).sort((a, b) => a.receivedOn.localeCompare(b.receivedOn) || a.id - b.id);
+    if (!short.length) continue;
+    const usable = lots
+      .filter((l) => l.itemId === itemId && l.balance > 0 && !isExpired(l.expiryDate, date))
+      .sort((a, b) => (a.expiryDate ?? "9999").localeCompare(b.expiryDate ?? "9999") || a.receivedOn.localeCompare(b.receivedOn) || a.id - b.id);
+    for (const s of short) {
+      let need = q3(-s.balance);
+      const take: { lotId: number; qty: number; receivedOn: string }[] = [];
+      for (const u of usable) {
+        if (need <= 0) break;
+        if (u.balance <= 0) continue;
+        const x = q3(Math.min(need, u.balance));
+        take.push({ lotId: u.id, qty: x, receivedOn: u.receivedOn });
+        u.balance = q3(u.balance - x);
+        need = q3(need - x);
+      }
+      if (!take.length) break;
+      // on the day both batches were there
+      const when = [date, s.receivedOn, ...take.map((t) => t.receivedOn)].sort().at(-1)!;
+      const [{ n }] = await tx
+        .select({ n: sql<number>`count(distinct ${stockMoves.docNo})` })
+        .from(stockMoves)
+        .where(and(eq(stockMoves.orgId, me.orgId), like(stockMoves.docNo, `CV-${s.id}-%`), sql`${stockMoves.docNo} not like '%-U'`));
+      const doc = `CV-${s.id}-${Number(n) + 1}`;
+      const got = q3(take.reduce((t, x) => t + x.qty, 0));
+      await insertMoves(tx, me, [
+        ...take.map((t) => ({ lotId: t.lotId, itemId, type: "adjustment" as const, qty: -t.qty, date: when, doc, note: "Covers stock sold before it was entered" })),
+        { lotId: s.id, itemId, type: "adjustment", qty: got, date: when, doc, note: "Covered by stock that came in" },
+      ]);
+      await publishMaterialsOut(tx, me, doc, when, "sale");
+    }
   }
-  await insertMoves(tx, me, rows);
-  await publishMaterialsOut(tx, me, doc, rows[0].date, "sale");
+}
+
+/** Undo the fills of the short batches a document made (its bill is being cancelled). */
+async function uncoverShort(tx: Tx, me: Actor, doc: string, date: string) {
+  const shortLots = (await tx.select({ id: stockLots.id }).from(stockLots).where(and(eq(stockLots.orgId, me.orgId), eq(stockLots.lotNo, `SHORT-${doc}`.slice(0, 40))))).map((l) => l.id);
+  for (const lotId of shortLots) {
+    const docs = (await tx.selectDistinct({ doc: stockMoves.docNo }).from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), eq(stockMoves.lotId, lotId), like(stockMoves.docNo, `CV-${lotId}-%`)))).map((d) => d.doc);
+    for (const d of docs.filter((x) => !x.endsWith("-U") && !docs.includes(`${x}-U`))) {
+      const moves = await tx.select().from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), eq(stockMoves.docNo, d)));
+      const undo = `${d}-U`;
+      await insertMoves(tx, me, moves.map((m) => ({ lotId: m.lotId, itemId: m.itemId, type: "adjustment" as const, qty: -Number(m.qty), date, doc: undo, note: "Bill cancelled: back to the batch it came from" })));
+      await publishMaterialsOut(tx, me, undo, date, "sale");
+    }
+  }
 }
 
 /** Usable (unexpired) stock that could cover each line on a date — nothing is changed. */
@@ -281,10 +320,15 @@ export async function putBack(tx: Tx, me: Actor, input: { doc: string; attempt: 
     .from(stockMoves)
     .where(and(eq(stockMoves.orgId, me.orgId), or(eq(stockMoves.docNo, input.doc), like(stockMoves.docNo, `${input.doc}-R%`))))
     .groupBy(stockMoves.lotId, stockMoves.itemId);
-  await lockItems(tx, [...new Set(net.map((r) => r.itemId))]);
+  const items = [...new Set(net.map((r) => r.itemId))];
+  await lockItems(tx, items);
+  // what was sold short and later filled goes back to the batch that filled it, at its own cost
+  await uncoverShort(tx, me, input.doc, input.date);
   const doc = `${input.doc}-R${input.attempt}`;
   await insertMoves(tx, me, net.filter((r) => Number(r.qty) !== 0).map((r) => ({ lotId: r.lotId, itemId: r.itemId, type: "issue" as const, qty: -Number(r.qty), date: input.date, doc, note: input.note })));
   await publishMaterialsOut(tx, me, doc, input.date, input.reason ?? "issue");
+  // stock put back fills anything else sold short
+  await coverShort(tx, me, items, input.date);
 }
 
 /** Any stock movement of these items with decimals? (see catalog FractionalQuantityCheck) */
@@ -419,6 +463,7 @@ export async function produce(tx: Tx, me: Actor, input: z.infer<typeof ProduceIn
     ...alloc.flatMap((a) => a.allocations.map((x) => ({ lotId: x.lotId, itemId: a.itemId, type: "consumption" as const, qty: -x.qty, date: input.date, doc, bomId }))),
   ]);
   await publishMaterialsOut(tx, me, doc, input.date, "production");
+  await coverShort(tx, me, [product.id], input.date);
   return { docNo: doc, lotNo: lot.lotNo };
 }
 
@@ -440,6 +485,7 @@ export async function adjust(tx: Tx, me: Actor, input: z.infer<typeof AdjustInpu
   const doc = await nextDocNo(tx, me.orgId, "ADJ", today);
   await insertMoves(tx, me, [{ lotId: lot.id, itemId: lot.itemId, type: "adjustment", qty: input.qty, date: today, doc, note: input.reason }]);
   await publishMaterialsOut(tx, me, doc, today, "count");
+  if (input.qty > 0) await coverShort(tx, me, [lot.itemId], today);
   return { docNo: doc };
 }
 

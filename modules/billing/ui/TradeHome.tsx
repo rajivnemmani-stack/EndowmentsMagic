@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "@/modules/identity/client";
-import { errorText, formatDayShort, sendNow, todayIST, useI18n, useJson } from "@/modules/platform/client";
+import { APPROVALS_CHANGED, errorText, formatDateTime, formatDayShort, sendNow, todayIST, useI18n, useJson } from "@/modules/platform/client";
 import type { TradeHomeDTO, TradeSummaryDTO } from "../types";
 import type { Nav } from "./BillsScreen";
 import { LatePill } from "./Customers";
@@ -176,14 +176,29 @@ function WaitingForOk({ onDecided }: { onDecided: () => void }) {
   const { data, reload } = useJson<{ requests: Asked[] }>("/api/approvals?box=todo");
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // a new ask shows up while Home is open: every minute, when he comes back to the app, and when he taps the bell
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === "visible") void reload();
+    };
+    const timer = setInterval(again, 60_000);
+    window.addEventListener(APPROVALS_CHANGED, again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener(APPROVALS_CHANGED, again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [reload]);
   const asked = data?.requests ?? [];
   if (!asked.length) return null;
   async function decide(id: number, approve: boolean) {
     setBusy(id);
     setErr(null);
     try {
-      await sendNow(`/api/approvals/${id}/decide`, "POST", { approve, note: approve ? null : "Not OK by the owner" });
+      await sendNow(`/api/approvals/${id}/decide`, "POST", { approve, note: null });
       await reload();
+      window.dispatchEvent(new Event(APPROVALS_CHANGED));
       onDecided();
     } catch (e) {
       setErr(tr(errorText(e)));
@@ -208,7 +223,7 @@ function WaitingForOk({ onDecided }: { onDecided: () => void }) {
                     : tr(a.title)}
                 </span>
                 <span className="block text-xs text-neutral-600">
-                  {formatDayShort(a.requestedAt.slice(0, 10), locale)}
+                  {formatDateTime(a.requestedAt, locale)}
                   {reason ? ` · ${reason}` : ""}
                 </span>
               </span>

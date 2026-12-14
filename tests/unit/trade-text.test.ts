@@ -59,4 +59,16 @@ describe("WhatsApp webhook", () => {
   it("ignores junk", () => {
     expect(parseWhatsAppWebhook(null)).toEqual({ phoneNumberId: null, messages: [], statuses: [] });
   });
+  it("a bill paid from their advance says so and asks for nothing", () => {
+    const m = billMessage({ lines: [{ name: "rosewater", qty: 2, unit: "doz", rate: 84 }], total: 168, docNo: "INV-1", fromAdvance: 168, advanceLeft: 32 });
+    expect(m).toContain("Paid from your advance 168 rs");
+    expect(m).toContain("Advance left for your next bill 32 rs");
+    expect(m).toContain("Nothing to pay. Thank you!");
+    expect(m).not.toContain("Please make payment");
+  });
+  it("a bill partly paid from their advance asks for the rest", () => {
+    const m = billMessage({ lines: [{ name: "rosewater", qty: 2, unit: "doz", rate: 84 }], total: 168, fromAdvance: 100 });
+    expect(m).toContain("To pay 68 rs");
+    expect(m).toContain("Please make payment");
+  });
 });

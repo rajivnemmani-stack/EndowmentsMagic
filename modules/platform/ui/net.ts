@@ -67,6 +67,8 @@ export class SentForApproval extends Error {
 }
 /** window event fired when a change was sent for approval (toast + bell refresh) */
 export const APPROVAL_EVENT = "tp-approval";
+/** window event: requests were decided / withdrawn / seen, or opened from the bell: lists and the bell reload */
+export const APPROVALS_CHANGED = "tp-approvals-changed";
 
 function pendingOf(json: unknown): SentForApproval | null {
   const j = json as { pending?: unknown; requestId?: unknown; message?: unknown } | null;

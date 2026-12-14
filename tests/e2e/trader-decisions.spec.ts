@@ -307,8 +307,8 @@ test("opening stock typed wrong after a short sale can still be undone; money ca
   expect(opened.ok(), await opened.text()).toBeTruthy();
   expect(await onHand(s)).toBe(995);
   const { docNo } = (await opened.json()) as { docNo: string };
-  const list = (await getJson(s.r, "/api/inventory/opening")).entries as { docNo: string; canUndo: boolean }[];
-  expect(list.find((o) => o.docNo === docNo)?.canUndo).toBe(true);
+  const list = (await getJson(s.r, "/api/inventory/opening")).entries as { docNo: string; canUndo: boolean; filledShort: boolean }[];
+  expect(list.find((o) => o.docNo === docNo)).toMatchObject({ canUndo: true, filledShort: true });
   const undone = await s.r.post(`/api/inventory/opening/${docNo}/undo`, { data: {} });
   expect(undone.ok(), await undone.text()).toBeTruthy();
   // back to 5 sold before they were entered, at the expected cost
@@ -320,6 +320,41 @@ test("opening stock typed wrong after a short sale can still be undone; money ca
   const ahead = await s2.r.post(`/api/bills/customers/${s2.customerId}/receive`, { data: { amount: 500, paidOn: addDays(todayIST(), 7), cashAccountId: (await getJson(s2.r, "/api/bills/setup")).cashAccounts[0].id, instrumentRef: null, dueIds: null, owedWas: 0 } });
   expect(ahead.status()).toBe(422);
   expect(await statement(s2)).toMatchObject({ advance: 0, received: 0 });
+});
+
+test("goods that had already expired don't fill an earlier oversale", async ({ page }) => {
+  const s = await newShop(page);
+  await billApi(s, 12, true); // 2 short, today
+  // a batch entered late, bought 10 days ago, that expired 5 days ago: it can't have been sold today
+  const late = await s.r.post("/api/inventory/receive", { data: { itemId: s.productId, qty: 5, receivedOn: addDays(todayIST(), -10), expiryDate: addDays(todayIST(), -5) } });
+  expect(late.ok(), await late.text()).toBeTruthy();
+  const moves = (await getJson(s.r, `/api/inventory/moves?itemId=${s.productId}`)).moves as { note: string | null }[];
+  expect(moves.filter((m) => m.note === "Covers stock sold before it was entered")).toHaveLength(0);
+  // a good batch fills it
+  expect((await s.r.post("/api/inventory/receive", { data: { itemId: s.productId, qty: 5, receivedOn: todayIST() } })).ok()).toBeTruthy();
+  const after = (await getJson(s.r, `/api/inventory/moves?itemId=${s.productId}`)).moves as { qty: number; note: string | null }[];
+  expect(after.filter((m) => m.note === "Covers stock sold before it was entered").map((m) => m.qty)).toEqual([-2]);
+});
+
+test("receiving money: 'I'll choose' with nothing ticked says to tick; no advance for a customer who is not active", async ({ page }) => {
+  const s = await newShop(page);
+  await billApi(s, 2);
+  const rm = page.getByTestId("receive-money");
+  await page.goto(`/bills?tab=customers&customer=${s.customerId}`);
+  await page.getByTestId("customer-sheet").getByTestId("customer-money").click();
+  await rm.getByTestId("spread-choose").click();
+  await rm.locator('input[name="receiveAmount"]').fill("50");
+  await expect(rm.getByTestId("receive-too-much")).toHaveCount(0);
+  await rm.getByTestId("receive-save").click();
+  await expect(rm.getByRole("alert")).toContainText("Tick the bills this money is for");
+
+  // a customer who is not active can't be given an advance (no bill could ever use it)
+  const off = await s.r.put(`/api/clients/${s.customerId}`, { data: { name: s.customer, creditDays: 30, active: false } });
+  expect(off.ok(), await off.text()).toBeTruthy();
+  const cash = (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id;
+  const res = await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 500, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, owedWas: 60 } });
+  expect(res.status()).toBe(422);
+  expect((await res.json()).message).toBe(`${s.customer} is not active`);
 });
 
 test("a back-dated bill saved past the stock is filled at once by stock already entered later", async ({ page }) => {
@@ -380,6 +415,10 @@ test("staff: damaged stock waits for the owner's OK on Home; the owner's own goe
 
   await staffDamaged("2");
   await shot(page, "staff-damaged-sent");
+  // the same ask again (a second tap) waits only once
+  const again = await s.r.post("/api/inventory/issue", { data: { itemId: s.productId, qty: 2, date: todayIST(), note: "dropped" } });
+  expect(again.status()).toBe(409);
+  expect((await again.json()).message).toBe("This is already waiting for the owner's OK.");
   expect(await onHand(s)).toBe(10);
   // staff can't OK their own
   const mine = (await getJson(s.r, "/api/approvals?box=mine")).requests as { id: number }[];

@@ -10,7 +10,7 @@ const SHOW_MS = 7000;
 export function ApprovalToast() {
   const { tr } = useI18n();
   // a shop has no approvals screen: the owner sees it on their Home
-  const { trade } = useBusiness();
+  const { ownerOks: shop } = useBusiness();
   const [text, setText] = useState<string | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -32,7 +32,7 @@ export function ApprovalToast() {
       <span aria-hidden className="text-lg leading-5">📨</span>
       <span className="flex-1">
         {tr(text)}
-        {!trade && <>{" "}<Link href="/approvals?box=mine" className="font-semibold underline">{tr("Track it")}</Link></>}
+        {!shop && <>{" "}<Link href="/approvals?box=mine" className="font-semibold underline">{tr("Track it")}</Link></>}
       </span>
       <button type="button" onClick={() => setText(null)} aria-label={tr("Close")} className="text-sky-700 hover:text-sky-900">✕</button>
     </div>

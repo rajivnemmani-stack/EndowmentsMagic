@@ -14,7 +14,7 @@ export function ApprovalBell() {
   const { t, tr, locale } = useI18n();
   const { me, can } = useSession();
   // a shop has no approvals screen: its owner says OK on Home, and staff see the answer here
-  const { trade } = useBusiness();
+  const { ownerOks: shop } = useBusiness();
   const s = useApprovalSummary(!!me);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -22,17 +22,17 @@ export function ApprovalBell() {
   useDismiss(ref, open, close);
   if (!me) return null;
   // as the server decides: a shop's owner only when it has no approvals module
-  const decider = can("approvals.decide") || (trade && !me.tenant.modules.includes("approvals") && can("users.manage"));
+  const decider = can("approvals.decide") || (shop && can("users.manage"));
   const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
   const toggle = () => {
     // in a shop, staff read the owner's answers right here: opening the bell is seeing them
-    if (!open && trade && !decider && s?.decided)
+    if (!open && shop && !decider && s?.decided)
       void fetch("/api/approvals/seen", { method: "POST" })
         .then((r) => r.ok && window.dispatchEvent(new Event(APPROVALS_CHANGED)))
         .catch(() => null);
     setOpen((v) => !v);
   };
-  const where = (id: number) => (trade ? "/bills" : `/approvals?box=${decider ? "todo" : "mine"}&open=${id}`);
+  const where = (id: number) => (shop ? "/bills" : `/approvals?box=${decider ? "todo" : "mine"}&open=${id}`);
   return (
     <div className="relative" ref={ref}>
       <button type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} data-testid="ap-bell"
@@ -71,15 +71,15 @@ export function ApprovalBell() {
                 </span>
               </>
             );
-            return trade && !decider ? (
+            return shop && !decider ? (
               <div key={l.id} role="menuitem" className="border-b border-neutral-50 px-3 py-2" data-testid={`ap-item-${l.id}`}>{body}</div>
             ) : (
-              <Link key={l.id} role="menuitem" href={where(l.id)} onClick={() => { close(); if (trade) window.dispatchEvent(new Event(APPROVALS_CHANGED)); }} className="block border-b border-neutral-50 px-3 py-2 hover:bg-orange-50" data-testid={`ap-item-${l.id}`}>
+              <Link key={l.id} role="menuitem" href={where(l.id)} onClick={() => { close(); if (shop) window.dispatchEvent(new Event(APPROVALS_CHANGED)); }} className="block border-b border-neutral-50 px-3 py-2 hover:bg-orange-50" data-testid={`ap-item-${l.id}`}>
                 {body}
               </Link>
             );
           })}
-          {!trade && (
+          {!shop && (
             <Link role="menuitem" href="/approvals" onClick={close} className="block bg-neutral-50 px-3 py-2 text-center font-semibold text-brand hover:bg-orange-50">
               {t("navApprovals")} →
             </Link>

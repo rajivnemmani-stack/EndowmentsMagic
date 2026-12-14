@@ -112,7 +112,7 @@ export async function submit<P>(me: Actor, action: Action<P>, payload: P, opts: 
   if (!(await action.needed(me, payload))) return action.apply(me, payload);
   const out = await replayable(me, opts.key ?? null, `approval:${action.code}`, async () => {
     const described = await action.describe(me, payload);
-    if (described.ref) await assertNoOpenRequest(me.orgId, described.ref);
+    if (described.ref) await assertNoOpenRequest(me, described.ref);
     // the final authority's own changes, and every change in a business without approvals, apply at once (still recorded)
     if (decidesIn(me, me.orgId) || (!approvalsOn(me) && !action.ownerAsks)) {
       const result = await action.apply(me, payload);
@@ -130,12 +130,14 @@ export async function submit<P>(me: Actor, action: Action<P>, payload: P, opts: 
   return out.done ? out.result : Response.json(out.body, { status: 202 });
 }
 
-async function assertNoOpenRequest(orgId: number, ref: string) {
+async function assertNoOpenRequest(me: Actor, ref: string) {
+  const orgId = me.orgId;
   const db = await getDb();
   const [open] = await db
     .select({ id: approvalRequests.id })
     .from(approvalRequests)
     .where(and(eq(approvalRequests.orgId, orgId), eq(approvalRequests.ref, ref), inArray(approvalRequests.status, ["pending", "applying"])));
+  if (open && !approvalsOn(me)) throw new ApiError(409, "approval_open", "This is already waiting for the owner's OK.");
   if (open) throw new ApiError(409, "approval_open", `A change to this record is already waiting for approval (request #${open.id}). Wait for the decision, or withdraw it first.`);
 }
 

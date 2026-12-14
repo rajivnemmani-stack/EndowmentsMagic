@@ -205,8 +205,8 @@ export async function stockIn(
  * usable batches, earliest expiry first. The goods were costed at the expected cost when sold;
  * the difference to what they really cost goes to the cost of goods.
  *
- * Each fill is its own document per short batch, "CV-<batch>-<n>", so it can be undone exactly
- * when the bill that sold short is cancelled (uncoverShort).
+ * Each fill is its own document, "CV-<short batch>-<n>" (one per batch it comes from), so it can be
+ * undone exactly when the bill that sold short is cancelled (uncoverShort).
  */
 async function coverShort(tx: Tx, me: Actor, itemIds: number[], date: string) {
   const ids = [...new Set(itemIds)];
@@ -216,33 +216,31 @@ async function coverShort(tx: Tx, me: Actor, itemIds: number[], date: string) {
     const short = lots.filter((l) => l.itemId === itemId && l.balance < 0).sort((a, b) => a.receivedOn.localeCompare(b.receivedOn) || a.id - b.id);
     if (!short.length) continue;
     const usable = lots
-      .filter((l) => l.itemId === itemId && l.balance > 0 && !isExpired(l.expiryDate, date))
+      .filter((l) => l.itemId === itemId && l.balance > 0)
       .sort((a, b) => (a.expiryDate ?? "9999").localeCompare(b.expiryDate ?? "9999") || a.receivedOn.localeCompare(b.receivedOn) || a.id - b.id);
     for (const s of short) {
       let need = q3(-s.balance);
-      const take: { lotId: number; qty: number; receivedOn: string }[] = [];
-      for (const u of usable) {
-        if (need <= 0) break;
-        if (u.balance <= 0) continue;
-        const x = q3(Math.min(need, u.balance));
-        take.push({ lotId: u.id, qty: x, receivedOn: u.receivedOn });
-        u.balance = q3(u.balance - x);
-        need = q3(need - x);
-      }
-      if (!take.length) break;
-      // on the day both batches were there
-      const when = [date, s.receivedOn, ...take.map((t) => t.receivedOn)].sort().at(-1)!;
       const [{ n }] = await tx
         .select({ n: sql<number>`count(distinct ${stockMoves.docNo})` })
         .from(stockMoves)
         .where(and(eq(stockMoves.orgId, me.orgId), like(stockMoves.docNo, `CV-${s.id}-%`), sql`${stockMoves.docNo} not like '%-U'`));
-      const doc = `CV-${s.id}-${Number(n) + 1}`;
-      const got = q3(take.reduce((t, x) => t + x.qty, 0));
-      await insertMoves(tx, me, [
-        ...take.map((t) => ({ lotId: t.lotId, itemId, type: "adjustment" as const, qty: -t.qty, date: when, doc, note: "Covers stock sold before it was entered" })),
-        { lotId: s.id, itemId, type: "adjustment", qty: got, date: when, doc, note: "Covered by stock that came in" },
-      ]);
-      await publishMaterialsOut(tx, me, doc, when, "sale");
+      let next = Number(n) + 1;
+      // one fill per batch it comes from, dated the day both were there; goods already expired that day can't fill it
+      for (const u of usable) {
+        if (need <= 0) break;
+        if (u.balance <= 0) continue;
+        const when = [date, s.receivedOn, u.receivedOn].sort().at(-1)!;
+        if (isExpired(u.expiryDate, when)) continue;
+        const x = q3(Math.min(need, u.balance));
+        u.balance = q3(u.balance - x);
+        need = q3(need - x);
+        const doc = `CV-${s.id}-${next++}`;
+        await insertMoves(tx, me, [
+          { lotId: u.id, itemId, type: "adjustment", qty: -x, date: when, doc, note: "Covers stock sold before it was entered" },
+          { lotId: s.id, itemId, type: "adjustment", qty: x, date: when, doc, note: "Covered by stock that came in" },
+        ]);
+        await publishMaterialsOut(tx, me, doc, when, "sale");
+      }
     }
   }
 }
@@ -381,7 +379,7 @@ export async function addOpeningStock(tx: Tx, me: Actor, input: z.infer<typeof O
 }
 
 /** Opening stock entered so far, newest first: what it was and whether it can still be undone. */
-export async function listOpeningStock(orgId: number): Promise<{ docNo: string; date: string; products: string[]; value: number; undone: boolean; canUndo: boolean }[]> {
+export async function listOpeningStock(orgId: number): Promise<{ docNo: string; date: string; products: string[]; value: number; undone: boolean; canUndo: boolean; filledShort: boolean }[]> {
   const db = await getDb();
   const rows = await db
     .select({ docNo: stockMoves.docNo, lotId: stockMoves.lotId, itemId: stockMoves.itemId, date: stockMoves.moveDate, qty: stockMoves.qty, cost: stockLots.unitCost })
@@ -396,6 +394,12 @@ export async function listOpeningStock(orgId: number): Promise<{ docNo: string; 
         (await db.select({ lotId: stockMoves.lotId }).from(stockMoves).where(and(eq(stockMoves.orgId, orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} not like 'OPN-%'`, sql`${stockMoves.docNo} not like 'CV-%'`))).map((r) => r.lotId)
       : [],
   );
+  // lots that filled sales made before they were entered (and not unwound): undoing says so first
+  const fills = lotIds.length
+    ? (await db.select({ lotId: stockMoves.lotId, doc: stockMoves.docNo }).from(stockMoves).where(and(eq(stockMoves.orgId, orgId), inArray(stockMoves.lotId, lotIds), like(stockMoves.docNo, "CV-%"))))
+    : [];
+  const fillDocs = new Set(fills.map((f) => f.doc));
+  const filled = new Set(fills.filter((f) => !f.doc.endsWith("-U") && !fillDocs.has(`${f.doc}-U`)).map((f) => f.lotId));
   const nameOf = await itemNames(db, orgId, [...new Set(rows.map((r) => r.itemId))]);
   const docs = new Map<string, { docNo: string; date: string; lots: Set<number>; items: Set<number>; value: number; undone: boolean }>();
   for (const r of rows) {
@@ -410,7 +414,7 @@ export async function listOpeningStock(orgId: number): Promise<{ docNo: string; 
     docs.set(base, d);
   }
   return [...docs.values()]
-    .map((d) => ({ docNo: d.docNo, date: d.date, products: [...d.items].map((i) => nameOf.get(i) ?? "?").sort(), value: d.value, undone: d.undone, canUndo: !d.undone && ![...d.lots].some((l) => used.has(l)) }))
+    .map((d) => ({ docNo: d.docNo, date: d.date, products: [...d.items].map((i) => nameOf.get(i) ?? "?").sort(), value: d.value, undone: d.undone, canUndo: !d.undone && ![...d.lots].some((l) => used.has(l)), filledShort: !d.undone && [...d.lots].some((l) => filled.has(l)) }))
     .sort((a, b) => (a.docNo < b.docNo ? 1 : -1));
 }
 

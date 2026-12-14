@@ -63,7 +63,8 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
   const plan = amt > 0 ? spread(amt, order) : [];
   // more than they owe: kept as their advance (not when he ticked bills: then it is for those)
   const extra = !choose && amt > limit + 0.001 ? Math.round((amt - limit) * 100) / 100 : 0;
-  const tooMuch = choose && amt > limit + 0.001;
+  // nothing ticked yet: Save says to tick the bills instead
+  const tooMuch = choose && picked.length > 0 && amt > limit + 0.001;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();

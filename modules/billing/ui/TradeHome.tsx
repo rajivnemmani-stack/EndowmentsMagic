@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useSession } from "@/modules/identity/client";
+import { useBusiness, useSession } from "@/modules/identity/client";
 import { APPROVALS_CHANGED, errorText, formatDateTime, formatDayShort, sendNow, todayIST, useI18n, useJson } from "@/modules/platform/client";
 import type { TradeHomeDTO, TradeSummaryDTO } from "../types";
 import type { Nav } from "./BillsScreen";
@@ -12,6 +12,8 @@ import { GradeBadge, Loading, moneyBtn, Pill, primaryBtn, qty, rs, type Setup } 
 export function TradeHome({ nav, setup }: { nav: Nav; setup: Setup | null }) {
   const { tr, locale, unitLabel } = useI18n();
   const { can } = useSession();
+  // with the approvals module on, requests are decided on the Approvals screen instead
+  const { ownerOks } = useBusiness();
   const { data, error } = useJson<TradeHomeDTO>(`/api/bills/home?r=${nav.rev}`);
   const [period, setPeriod] = useState<"today" | "month">("month");
   const today = todayIST();
@@ -35,7 +37,7 @@ export function TradeHome({ nav, setup }: { nav: Nav; setup: Setup | null }) {
       </div>
 
       {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{tr(error)}</p>}
-      {can("users.manage") && <WaitingForOk onDecided={nav.refresh} />}
+      {ownerOks && can("users.manage") && <WaitingForOk onDecided={nav.refresh} />}
       {!data || !s ? (
         <Loading />
       ) : (

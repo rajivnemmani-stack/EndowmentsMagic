@@ -500,9 +500,11 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
   const filled = products.filter((p) => Number(row(p.id).qty) > 0);
   const missingCost = filled.filter((p) => row(p.id).cost.trim() === "");
   const value = filled.reduce((s, p) => s + Number(row(p.id).qty) * Number(row(p.id).cost || 0), 0);
-  const { data: past, reload: reloadPast } = useJson<{ entries: { docNo: string; date: string; products: string[]; value: number; undone: boolean; canUndo: boolean }[] }>("/api/inventory/opening");
-  async function undo(docNo: string) {
-    if (!window.confirm(tr("Take back this opening stock? Use this only if it was entered by mistake."))) return;
+  const { data: past, reload: reloadPast } = useJson<{ entries: { docNo: string; date: string; products: string[]; value: number; undone: boolean; canUndo: boolean; filledShort: boolean }[] }>("/api/inventory/opening");
+  async function undo(docNo: string, filledShort: boolean) {
+    const ask = tr("Take back this opening stock? Use this only if it was entered by mistake.");
+    // it covered sales made before it was entered: those show below zero again
+    if (!window.confirm(filledShort ? `${ask} ${tr("It covered sales made before it was entered: those show as below zero again until stock comes in.")}` : ask)) return;
     setErr(null);
     try {
       await send(`/api/inventory/opening/${encodeURIComponent(docNo)}/undo`, "POST", {}, `Undo opening stock ${docNo}`);
@@ -586,7 +588,7 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
                     <span className="block truncate text-xs text-neutral-500" title={e.products.map((n) => tr(n)).join(", ")}>{e.products.map((n) => tr(n)).join(", ")}</span>
                   </span>
                   <span className="tabular-nums">₹{formatNumber(e.value)}</span>
-                  {e.canUndo && <button type="button" onClick={() => void undo(e.docNo)} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="opening-undo">{tr("Undo")}</button>}
+                  {e.canUndo && <button type="button" onClick={() => void undo(e.docNo, e.filledShort)} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="opening-undo">{tr("Undo")}</button>}
                 </li>
               ))}
             </ul>

@@ -36,6 +36,8 @@ export async function takeAdvance(
   assertNotFuture(input.paidOn);
   const p = await partyFact(tx, me.orgId, "client", input.clientId);
   if (!p) throw new ApiError(422, "bad_party", "Client not found");
+  // no bill can be made for them, so nothing could ever use it
+  if (!p.active) throw new ApiError(422, "inactive", `${p.name} is not active`);
   const cash = (await accountFacts(tx, me.orgId, [input.cashAccountId])).get(input.cashAccountId);
   if (!cash || !cash.active || !cash.isCash) throw new ApiError(422, "bad_cash", "Pick a cash or bank account");
   const amount = r2(input.amount);

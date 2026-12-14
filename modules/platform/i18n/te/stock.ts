@@ -250,4 +250,6 @@ export const stock: Dictionary = {
   "Sold more than was entered. Tell the owner what came in.": "నమోదు చేసిన దానికంటే ఎక్కువ అమ్మారు. ఏం వచ్చిందో యజమానికి చెప్పండి.",
   "If you do have it, save anyway: the stock will show below zero until the owner adds what was bought.": "సరుకు మీ దగ్గర ఉంటే, అయినా సేవ్ చేయండి: యజమాని కొన్నది నమోదు చేసే వరకు స్టాక్ సున్నా కంటే తక్కువగా చూపిస్తుంది.",
   "It could not be done: {reason}": "అది చేయలేకపోయాం: {reason}",
+  "This is already waiting for the owner's OK.": "ఇది ఇప్పటికే యజమాని ఓకే కోసం వేచి ఉంది.",
+  "It covered sales made before it was entered: those show as below zero again until stock comes in.": "ఇది నమోదు కాకముందే అమ్మిన వాటిని పూడ్చింది: స్టాక్ వచ్చే వరకు అవి మళ్ళీ సున్నా కంటే తక్కువగా చూపిస్తాయి.",
 };

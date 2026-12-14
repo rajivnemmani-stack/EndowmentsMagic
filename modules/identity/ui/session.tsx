@@ -122,13 +122,19 @@ export function useSession(): Session {
  * The kind of business being worked in, and its words (see ../business.ts). `w("productsTab")`
  * gives the translated word; until the session loads it is a temple, as before.
  */
-export function useBusiness(): { kind: BusinessKind; trade: boolean; w: (key: WordKey, vars?: Vars) => string } {
+export function useBusiness(): {
+  kind: BusinessKind;
+  trade: boolean;
+  /** a shop without the approvals module: its owner says OK on Home (no approvals screen), as the server decides */
+  ownerOks: boolean;
+  w: (key: WordKey, vars?: Vars) => string;
+} {
   const { me } = useSession();
   const { tr } = useI18n();
   const kind = businessKind(me?.tenant.modules ?? []);
   const words = useMemo(() => wordsFor(kind), [kind]);
   const w = useCallback((key: WordKey, vars?: Vars) => tr(words[key], vars), [tr, words]);
-  return { kind, trade: kind === "trade", w };
+  return { kind, trade: kind === "trade", ownerOks: kind === "trade" && !(me?.tenant.modules ?? []).includes("approvals"), w };
 }
 
 /** Wrap a screen: waits for the session, then shows a friendly message if the role lacks `permission`. */

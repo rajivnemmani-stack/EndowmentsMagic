@@ -20,8 +20,10 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
   test.setTimeout(300_000);
   const tag = Math.random().toString(36).slice(2, 7);
   const today = todayIST();
-  const twoWeeks = addDays(today, -14);
-  const lastWeek = addDays(today, -7);
+  // his bill is from last week, but inside this month, so this month's profit holds all of it
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const lastWeek = addDays(today, -7) < monthStart ? monthStart : addDays(today, -7);
+  const twoWeeks = addDays(lastWeek, -7);
   const owner = `story${tag}`;
   const shop = "Sai Pooja Stores";
   const ROSE = "Rose water 500 ml";
@@ -183,7 +185,7 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
 
   await test.step("8. a bill from before his stock existed is refused, saying to add opening stock for that day", async () => {
     await newBill(shop, [[ROSE, "2"]]);
-    await dateBill(addDays(today, -21));
+    await dateBill(addDays(twoWeeks, -7));
     await nb.getByTestId("bill-save").click();
     await expect(nb).toContainText(`No ${ROSE} in stock on`);
     await expect(nb).toContainText("add it under Stock → Opening stock");
@@ -199,7 +201,7 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
 
   await test.step("10. a size with none left can't be billed", async () => {
     await newBill(shop, []);
-    await nb.getByTestId("bill-add-item").or(nb.getByTestId("product-picker")).first().isVisible();
+    await expect(nb.getByTestId("product-picker").or(nb.getByTestId("bill-add-item"))).toBeVisible();
     if (!(await nb.getByTestId("product-picker").isVisible())) await nb.getByTestId("bill-add-item").click();
     await expect(nb.getByTestId(`pick-${G500}`)).toContainText("None left");
     await nb.getByTestId(`pick-${G500}`).click();
@@ -229,12 +231,12 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
     expect(await profit()).toEqual(p0);
   });
 
-  await test.step("12. Rose water goes up to ₹32 from tomorrow: shown as coming, bills until then keep ₹30", async () => {
-    // (prices made today and changed today are a correction of today's price, so the change starts tomorrow here)
+  await test.step("12. Rose water goes up to ₹32 from next week: shown as coming, bills until then keep ₹30", async () => {
+    // (prices made today and changed today are a correction of today's price, so the change starts later here)
     await page.goto("/masters/prices");
     await page.getByTestId("change-prices").click();
     await page.getByLabel(`New price of ${ROSE}`).fill("32");
-    await page.getByTestId("price-from").fill(addDays(today, 1));
+    await page.getByTestId("price-from").fill(addDays(today, 7));
     await shot(page, "price-change");
     await page.getByTestId("save-prices").click();
     await expect(page.getByTestId("prices-table")).toContainText("32");

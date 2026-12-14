@@ -38,11 +38,21 @@ test("trade: bill at the group price, stock and dues, part and spread payments, 
   await actAs(page, "trader");
   const r = page.request;
 
-  // stock bought two months ago, so bills can be dated back
+  // products of its own: other tests sell and buy the demo's Rosewater and Gangajal at the same time,
+  // and this one counts stock exactly
+  const tag = Math.random().toString(36).slice(2, 7);
+  const ROSE = `E2E Rose ${tag}`;
+  const GANGA = `E2E Ganga ${tag}`;
+  const doz = ((await getJson(r, "/api/masters")).units as { id: number; code: string }[]).find((u) => u.code === "doz")!.id;
+  for (const n of [ROSE, GANGA]) expect((await r.post("/api/items", { data: { itemType: "finished_good", name: n, unitId: doz, categoryId: null } })).ok()).toBeTruthy();
   const s0 = await setup(r);
   const temple = s0.groups.find((g) => g.name === "Temple counters")!;
-  const rose = s0.products.find((p) => p.name === "Rosewater")!;
-  const ganga = s0.products.find((p) => p.name === "Gangajal")!;
+  const rose = s0.products.find((p) => p.name === ROSE)!;
+  const ganga = s0.products.find((p) => p.name === GANGA)!;
+  // list prices 90 and 84; the temple counters pay 84 for the rose water
+  expect((await r.post("/api/prices", { data: { effectiveFrom: today, groupId: null, note: null, prices: [{ itemId: rose.id, price: 90 }, { itemId: ganga.id, price: 84 }] } })).ok()).toBeTruthy();
+  expect((await r.post("/api/prices", { data: { effectiveFrom: today, groupId: temple.id, note: null, prices: [{ itemId: rose.id, price: 84 }] } })).ok()).toBeTruthy();
+  // stock bought two months ago, so bills can be dated back
   const supplier = (await getJson(r, "/api/suppliers")).suppliers[0];
   const got = await r.post("/api/purchases/receipts", {
     data: { source: "vendor", supplierId: supplier.id, receivedOn: addDays(today, -60), invoiceNo: null, notes: "e2e", lines: [rose, ganga].map((p) => ({ itemId: p.id, qty: 20, rate: 60, expiryDate: null, lotNo: null })) },
@@ -63,13 +73,13 @@ test("trade: bill at the group price, stock and dues, part and spread payments, 
   expect(clientId).toBeGreaterThan(0);
 
   // bill 1, dated 40 days back: the rate comes from the group (84, list price 90)
-  const before = await onHand(r, "Rosewater");
+  const before = await onHand(r, ROSE);
   await sheet.getByTestId("customer-bill").click();
   const nb = page.getByTestId("new-bill");
-  await expect(nb.getByTestId("pick-Rosewater")).toContainText(`${before} doz in stock`);
-  await addItems(page, [["Rosewater", "10"]]);
-  await expect(nb.getByTestId("line-Rosewater").locator('input[name="rate"]')).toHaveValue("84");
-  await expect(nb.getByTestId("line-Rosewater").getByTestId("rate-hint")).toContainText("list price ₹90");
+  await expect(nb.getByTestId(`pick-${ROSE}`)).toContainText(`${before} doz in stock`);
+  await addItems(page, [[ROSE, "10"]]);
+  await expect(nb.getByTestId(`line-${ROSE}`).locator('input[name="rate"]')).toHaveValue("84");
+  await expect(nb.getByTestId(`line-${ROSE}`).getByTestId("rate-hint")).toContainText("list price ₹90");
   await nb.locator('input[name="billDate"]').fill(addDays(today, -40));
   await expect(nb.getByTestId("bill-total")).toHaveText("₹840");
   await nb.getByTestId("bill-save").click();
@@ -77,15 +87,15 @@ test("trade: bill at the group price, stock and dues, part and spread payments, 
   await expect(bill.getByTestId("bill-balance")).toHaveText("₹840");
   // more than twice its 15 days: very late, in red with the words
   await expect(bill.getByText("Very late")).toBeVisible();
-  expect(await onHand(r, "Rosewater")).toBe(before - 10);
+  expect(await onHand(r, ROSE)).toBe(before - 10);
 
   // bill 2, 10 days back (on time), from the bills list
   await page.goto("/bills?tab=bills");
   await page.getByTestId("bills-new").click();
   await page.getByTestId("customer-picker").locator('input[type="search"]').fill(name);
   await page.getByTestId("customer-picker").getByRole("button", { name: new RegExp(name) }).click();
-  await expect(nb.getByTestId("pick-Rosewater")).toContainText(`${before - 10} doz in stock`); // the stock fell
-  await addItems(page, [["Rosewater", "5"]]);
+  await expect(nb.getByTestId(`pick-${ROSE}`)).toContainText(`${before - 10} doz in stock`); // the stock fell
+  await addItems(page, [[ROSE, "5"]]);
   await nb.locator('input[name="billDate"]').fill(addDays(today, -10));
   await nb.getByTestId("bill-save").click();
   await expect(bill.getByTestId("bill-balance")).toHaveText("₹420");
@@ -137,18 +147,18 @@ test("trade: bill at the group price, stock and dues, part and spread payments, 
   await expect(sheet.getByTestId(`open-${b2.docNo}`)).toContainText("promised");
 
   // bill 3 made by mistake and cancelled: the stock comes back
-  const mid = await onHand(r, "Gangajal");
+  const mid = await onHand(r, GANGA);
   await sheet.getByTestId("customer-bill").click();
-  await addItems(page, [["Gangajal", "2"]]);
+  await addItems(page, [[GANGA, "2"]]);
   await nb.getByTestId("bill-save").click();
   await expect(bill.getByTestId("bill-balance")).toHaveText("₹168");
-  expect(await onHand(r, "Gangajal")).toBe(mid - 2);
+  expect(await onHand(r, GANGA)).toBe(mid - 2);
   await bill.getByTestId("bill-cancel").click();
   await bill.locator('input[name="reason"]').fill("wrong customer");
   await bill.getByTestId("bill-cancel-save").click();
   await expect(bill.getByRole("status")).toContainText("Bill cancelled");
   await expect(bill.getByText("Cancelled by trader: wrong customer")).toBeVisible();
-  expect(await onHand(r, "Gangajal")).toBe(mid);
+  expect(await onHand(r, GANGA)).toBe(mid);
 
   // the customers list shows the grade and the promise
   await page.goto("/bills?tab=customers");

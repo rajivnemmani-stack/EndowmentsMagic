@@ -39,21 +39,23 @@ export function ApprovalBell() {
   // in a shop, staff read the owner's answers right here: opening the bell is seeing the ones it shows
   // (any more come up next time). Sent once the list is there, even if the bell opened before it loaded.
   useEffect(() => {
-    if (!open || !live || sent.current || !shop || decider) return;
+    // what is on screen: the list as opened (or as first loaded, if it opened before that)
+    const view = snap ?? live;
+    if (!open || !view || sent.current || !shop || decider) return;
     sent.current = true;
-    const shown = live.latest.filter((l) => l.status !== "pending" && l.status !== "applying").map((l) => l.id);
+    const shown = view.latest.filter((l) => l.status !== "pending" && l.status !== "applying").map((l) => l.id);
     if (!shown.length) return;
     void sendNow("/api/approvals/seen", "POST", { ids: shown })
       .then(() => {
         // keep showing what was read (the list holds still), and refresh the counts and badge now
-        setSnap((cur) => cur ?? live);
+        setSnap((cur) => cur ?? view);
         window.dispatchEvent(new Event(APPROVALS_CHANGED));
       })
       .catch((e) => {
         // couldn't reach the server: try again on the next refresh while it is open (not if it said no)
         if (!(e instanceof ApiRejected)) sent.current = false;
       });
-  }, [open, live, shop, decider]);
+  }, [open, live, snap, shop, decider]);
   if (!me) return null;
   const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
   const toggle = () => {

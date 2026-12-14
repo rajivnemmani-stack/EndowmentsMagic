@@ -291,12 +291,14 @@ async function confirmDraft(me: Actor, d: Draft): Promise<string> {
     const client = (await listClients(me.orgId)).find((x) => x.id === d.clientId);
     const saved = await getBill(me.orgId, r.id);
     // something changed between the draft and his YES (their advance, or the bill): say what really happened
+    const totalChanged = d.total !== undefined && Math.abs(r.total - d.total) > 0.001;
+    // one note per change: a new total already explains a different advance part
     const advNote =
-      d.fromAdvance !== undefined && Math.abs(saved.fromAdvance - d.fromAdvance) > 0.001
+      !totalChanged && d.fromAdvance !== undefined && Math.abs(saved.fromAdvance - d.fromAdvance) > 0.001
         ? `\nNote: their advance paid ${formatRupees(saved.fromAdvance)} of this bill. The draft said ${formatRupees(d.fromAdvance)}.`
         : "";
     // a price changed between the draft and his YES
-    const totalNote = d.total !== undefined && Math.abs(r.total - d.total) > 0.001 ? `\nNote: the bill came to ${formatRupees(r.total)}. The draft said ${formatRupees(d.total)} (a price changed meanwhile).` : "";
+    const totalNote = totalChanged ? `\nNote: the bill came to ${formatRupees(r.total)}. The draft said ${formatRupees(d.total ?? 0)} (a price changed meanwhile).` : "";
     let sent = "";
     if (client?.phone && client.whatsappOptIn) {
       const earlier = st.open.filter((o) => o.billNo !== r.docNo).map((o) => o.balance);

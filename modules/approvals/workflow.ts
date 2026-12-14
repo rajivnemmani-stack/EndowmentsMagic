@@ -307,15 +307,16 @@ export async function approvalSummary(me: Actor): Promise<ApprovalSummaryDTO> {
       .orderBy(...(answersFirst ? [sql`case when ${approvalRequests.status} in ('pending', 'applying') then 1 else 0 end`] : []), desc(approvalRequests.id))
       .limit(5);
   const myUnseen = and(mine, isNull(approvalRequests.requesterSeenAt));
-  const [[toDecide], [decided], [waiting], latest, mineList] = await Promise.all([
+  const [[toDecide], [decided], [waiting], latest, mineOwn] = await Promise.all([
     db.select({ n: count() }).from(approvalRequests).where(todo),
     db.select({ n: count() }).from(approvalRequests).where(and(mine, notInArray(approvalRequests.status, ["pending", "applying"]), isNull(approvalRequests.requesterSeenAt))),
     db.select({ n: count() }).from(approvalRequests).where(and(mine, inArray(approvalRequests.status, ["pending", "applying"]))),
     decideIn.length ? items(todo, false) : items(myUnseen, true),
-    items(myUnseen, true),
+    // the same list as latest when they decide nowhere: not queried twice
+    decideIn.length ? items(myUnseen, true) : null,
   ]);
   const iso = (l: (typeof latest)[number]) => ({ ...l, requestedAt: l.requestedAt.toISOString() });
-  return { toDecide: toDecide.n, decided: decided.n, waiting: waiting.n, latest: latest.map(iso), mine: mineList.map(iso) };
+  return { toDecide: toDecide.n, decided: decided.n, waiting: waiting.n, latest: latest.map(iso), mine: (mineOwn ?? latest).map(iso) };
 }
 
 /** The maker has seen the decisions on their requests: all of them, or only those shown (the bell lists a few). */

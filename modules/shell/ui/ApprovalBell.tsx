@@ -46,7 +46,7 @@ export function ApprovalBell() {
     const view = snap ?? live;
     if (!open || !view || sent.current || !shop || decider) return;
     sent.current = true;
-    const shown = view.mine.filter((l) => l.status !== "pending" && l.status !== "applying").map((l) => l.id);
+    const shown = (view.mine ?? []).filter((l) => l.status !== "pending" && l.status !== "applying").map((l) => l.id);
     if (!shown.length) return;
     void sendNow("/api/approvals/seen", "POST", { ids: shown })
       .then(() => {

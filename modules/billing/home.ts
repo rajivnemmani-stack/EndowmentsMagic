@@ -4,7 +4,8 @@ import { vendorOutstanding } from "@/modules/finance";
 import type { Actor } from "@/modules/identity";
 import { stockOverview } from "@/modules/inventory";
 import { listClients } from "@/modules/parties";
-import { creditScores, listDues } from "@/modules/payments";
+import { advancesLeft, creditScores, listDues } from "@/modules/payments";
+import { getDb } from "@/modules/platform";
 import { addDays, q3, r2 } from "@/modules/platform/client";
 import { billLateness, type CreditScore } from "@/modules/payments/client";
 import { listBills } from "./bills";
@@ -48,7 +49,7 @@ const NEW: CreditScore = { score: null, grade: "new", now: null, avgDaysLate: nu
 
 /** Every customer with what they owe now, and how reliably they pay (oldest promise date across their open bills). */
 export async function customerRows(orgId: number, today: string): Promise<CustomerRowDTO[]> {
-  const [clients, dues, credit] = await Promise.all([listClients(orgId), listDues(orgId, "receive"), creditScores(orgId, today)]);
+  const [clients, dues, credit, advances] = await Promise.all([listClients(orgId), listDues(orgId, "receive"), creditScores(orgId, today), getDb().then((db) => advancesLeft(db, orgId))]);
   const owing = new Map<number, { balance: number; overdue: number; openBills: number; promisedOn: string | null }>();
   for (const d of dues) {
     if (d.status !== "open" && d.status !== "part_paid") continue;
@@ -62,6 +63,6 @@ export async function customerRows(orgId: number, today: string): Promise<Custom
   }
   return clients.map((c) => {
     const o = owing.get(c.id);
-    return { ...c, balance: r2(o?.balance ?? 0), overdue: r2(o?.overdue ?? 0), openBills: o?.openBills ?? 0, promisedOn: o?.promisedOn ?? null, credit: credit.get(c.id) ?? NEW };
+    return { ...c, balance: r2(o?.balance ?? 0), advance: advances.get(c.id) ?? 0, overdue: r2(o?.overdue ?? 0), openBills: o?.openBills ?? 0, promisedOn: o?.promisedOn ?? null, credit: credit.get(c.id) ?? NEW };
   });
 }

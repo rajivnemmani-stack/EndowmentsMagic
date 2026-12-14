@@ -3,10 +3,10 @@ import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { itemFacts } from "@/modules/catalog";
 import { publish } from "@/modules/events";
-import type { Actor } from "@/modules/identity";
+import { businessKind, type Actor } from "@/modules/identity";
 import { putBack, stockOut } from "@/modules/inventory";
 import { clientsById } from "@/modules/parties";
-import { cancelDue, dueForBill, isOldBalance, listDues, trackReceivable } from "@/modules/payments";
+import { advancesLeft, advancesReceived, cancelDue, dueForBill, isOldBalance, listDues, releaseAdvances, trackReceivable, applyAdvances } from "@/modules/payments";
 import { ApiError, assertNotFuture, day, type Executor, getDb, nextDocNo, optionalText, stockQty, type Tx } from "@/modules/platform";
 import { addDays, q3, r2, todayIST } from "@/modules/platform/client";
 import { pricesFor } from "@/modules/pricing";
@@ -39,6 +39,11 @@ export const BillInput = z.object({
     .min(1, "Add at least one item")
     .max(200),
   notes: optionalText(300),
+  /**
+   * Save even if the stock in the app is less (a shop that doesn't always know its stock): the bill
+   * goes through and stock shows below zero until what was bought is entered. Trading businesses only.
+   */
+  allowShort: z.boolean().optional(),
 });
 
 export const CancelBillInput = z.object({ reason: z.string().trim().min(3, "Say why it is cancelled").max(300) });
@@ -50,7 +55,12 @@ export async function ratesForClient(db: Executor, orgId: number, clientId: numb
   return pricesFor(db, orgId, date, c.groupId);
 }
 
-export async function createBill(tx: Tx, me: Actor, input: z.infer<typeof BillInput>, source: "app" | "whatsapp" = "app"): Promise<{ id: number; docNo: string; total: number }> {
+export async function createBill(
+  tx: Tx,
+  me: Actor,
+  input: z.infer<typeof BillInput>,
+  source: "app" | "whatsapp" = "app",
+): Promise<{ id: number; docNo: string; total: number; short: { itemId: number; name: string; unit: string; had: number; wanted: number }[] }> {
   assertNotFuture(input.billDate);
   const client = (await clientsById(tx, me.orgId, [input.clientId])).get(input.clientId);
   if (!client) throw new ApiError(404, "not_found", "Customer not found");
@@ -81,13 +91,14 @@ export async function createBill(tx: Tx, me: Actor, input: z.infer<typeof BillIn
     .values({ orgId: me.orgId, docNo, clientId: client.id, billDate: input.billDate, dueDate, total: String(total), notes: input.notes, source, createdBy: me.username })
     .returning({ id: bills.id });
   await tx.insert(billLines).values(lines.map((l) => ({ billId: bill.id, itemId: l.itemId, qty: String(l.qty), rate: String(l.rate), listRate: l.listRate === null ? null : String(l.listRate) })));
-  await stockOut(tx, me, {
+  const { short } = await stockOut(tx, me, {
     lines: lines.map((l) => ({ itemId: l.itemId, qty: l.qty })),
     date: input.billDate,
     doc: docNo,
     note: `Bill to ${client.name}`,
     shortageHint: "bill",
     reason: "sale",
+    allowShort: input.allowShort === true && businessKind(me.tenant.modules) === "trade",
   });
   await publish(tx, me, { type: "billing.bill_posted", date: input.billDate, ref: docNo, clientId: client.id, clientName: client.name, amount: total });
   await trackReceivable(tx, me, {
@@ -98,7 +109,9 @@ export async function createBill(tx: Tx, me: Actor, input: z.infer<typeof BillIn
     dueDate,
     amount: total,
   });
-  return { id: bill.id, docNo, total };
+  // money they paid ahead (an advance) pays this bill first
+  await applyAdvances(tx, me, client.id);
+  return { id: bill.id, docNo, total, short };
 }
 
 /** Cancel a bill made by mistake: stock back, sale and cost reversed, due cancelled. Not once money was received. */
@@ -108,11 +121,14 @@ export async function cancelBill(tx: Tx, me: Actor, id: number, reason: string):
   if (!b) throw new ApiError(404, "not_found", "Bill not found");
   if (b.status === "cancelled") return;
   const due = await dueForBill(tx, me.orgId, b.docNo);
-  if (due && due.paid > 0) throw new ApiError(409, "has_payments", "Money was already received against this bill, so it can't be cancelled");
+  // what their advance paid goes back to the advance; money paid for this bill itself blocks the cancel
+  const back = due ? await releaseAdvances(tx, me, due.id) : 0;
+  if (due && r2(due.paid - back) > 0) throw new ApiError(409, "has_payments", "Money was already received against this bill, so it can't be cancelled");
   await putBack(tx, me, { doc: b.docNo, attempt: 1, date: todayIST(), note: `Bill ${b.docNo} cancelled`, reason: "sale" });
   await publish(tx, me, { type: "billing.bill_cancelled", ref: b.docNo });
   if (due) await cancelDue(tx, me, due.id, reason, { byBill: true });
   await tx.update(bills).set({ status: "cancelled", cancelledBy: me.username, cancelledAt: sql`now()`, cancelReason: reason }).where(eq(bills.id, id));
+  if (back > 0) await applyAdvances(tx, me, b.clientId);
 }
 
 /** Bills, newest first, with lines, customer and what is still owed on each. */
@@ -156,6 +172,7 @@ export async function listBills(orgId: number, f: { clientId?: number; from?: st
       notes: b.notes,
       source: b.source,
       received: d?.paid ?? 0,
+      fromAdvance: r2((d?.payments ?? []).filter((p) => p.fromAdvance).reduce((s, p) => s + p.amount, 0)),
       balance: b.status === "cancelled" ? 0 : (d?.balance ?? Number(b.total)),
       dueId: d?.id ?? null,
       promisedOn: d?.promisedOn ?? null,
@@ -194,13 +211,23 @@ export async function customerStatement(orgId: number, clientId: number): Promis
   const open = dues
     .filter((d) => d.balance > 0)
     .sort((a, b) => Number(isOldBalance(b)) - Number(isOldBalance(a)) || (a.billDate < b.billDate ? -1 : a.billDate > b.billDate ? 1 : a.id - b.id));
+  const advance = (await advancesLeft(db, orgId, [clientId])).get(clientId) ?? 0;
+  const fromAdvances = dues.reduce((s, d) => s + d.payments.filter((p) => p.fromAdvance).reduce((t, p) => t + p.amount, 0), 0);
+  const advances = await advancesReceived(db, orgId, { clientId });
   return {
     client: { id: c.id, name: c.name, phone: c.phone, groupId: c.groupId, isReseller: c.isReseller, creditDays: c.creditDays },
     // bills made in the app; an old balance was never billed here
     billed: r2(dues.filter((d) => !isOldBalance(d)).reduce((s, d) => s + d.amount, 0)),
-    received: r2(dues.reduce((s, d) => s + d.paid, 0)),
-    balance: r2(open.reduce((s, d) => s + d.balance, 0)),
+    // money they gave: payments, and advances (whether used by a bill yet or not), each counted once
+    received: r2(dues.reduce((s, d) => s + d.paid, 0) - fromAdvances + advances.reduce((s, a) => s + a.amount, 0)),
+    // owed, less what they paid ahead (one of the two is always zero: an advance pays open bills at once)
+    balance: r2(open.reduce((s, d) => s + d.balance, 0) - advance),
+    advance,
     open: open.map((d) => ({ dueId: d.id, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), billDate: d.billDate, dueDate: d.dueDate, amount: d.amount, paid: d.paid, balance: d.balance, promisedOn: d.promisedOn, description: d.description })),
-    payments: dues.flatMap((d) => d.payments.map((p) => ({ paidOn: p.paidOn, amount: p.amount, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), voucherNo: p.voucherNo }))).sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1)),
+    // money that came in: payments for bills, and advances (a bill paid from an advance is not new money)
+    payments: [
+      ...dues.flatMap((d) => d.payments.filter((p) => !p.fromAdvance).map((p) => ({ paidOn: p.paidOn, amount: p.amount, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), voucherNo: p.voucherNo, advance: false }))),
+      ...advances.map((a) => ({ paidOn: a.receivedOn, amount: a.amount, billNo: a.docNo, old: false, voucherNo: a.docNo, advance: true })),
+    ].sort((a, b) => (a.paidOn < b.paidOn ? 1 : a.paidOn > b.paidOn ? -1 : 0)),
   };
 }

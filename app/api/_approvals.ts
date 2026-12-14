@@ -14,6 +14,7 @@ import { AccountInput, listAccounts, listVouchers, lockedUpTo, reverse, saveAcco
 import { getDay, reopenDay } from "@/modules/sales";
 import { getSheetById, reopenSheet } from "@/modules/planning";
 import { getPo, poAction, PoInput, updatePo } from "@/modules/procurement";
+import { IssueInput, issue } from "@/modules/inventory";
 import { FRACTIONAL_CHECKS, RECIPE_RUNS } from "./_ports";
 
 /**
@@ -563,7 +564,31 @@ const poStatus = defineAction({
   apply: async (me, p) => ({ order: await poAction(me, p.id, p.action) }),
 });
 
+// ---------------- stock ----------------
+
+/**
+ * A shop's staff mark stock damaged or given free: it waits for the owner's OK (the owner's own
+ * apply at once). Who asked is kept on the stock entry.
+ */
+const Damaged = IssueInput.extend({ by: z.string().max(80) });
+const stockDamaged = defineAction({
+  code: "inventory.damaged",
+  operation: "other",
+  permission: "inventory.move",
+  schema: Damaged,
+  ownerAsks: true,
+  describe: async (me, p) => {
+    const it = (await itemsForAdmin(me)).items.find((i) => i.id === p.itemId) ?? notFound("Product");
+    const qty = `${p.qty} ${it.unit}`;
+    // nothing is "before": stock moves all day, and the entry is new
+    return { title: `Damaged / given free: ${qty} ${it.name}`, ref: null, before: null, after: { Product: it.name, Quantity: qty, Date: p.date, Reason: p.note ?? null, "Asked by": p.by } };
+  },
+  apply: async (me, p) =>
+    (await getDb()).transaction((tx) => issue(tx, me, { itemId: p.itemId, qty: p.qty, date: p.date, note: [p.note, p.by !== me.displayName ? `asked by ${p.by}` : null].filter(Boolean).join(" - ") || null })),
+});
+
 export const CONTROLLED = {
+  stockDamaged,
   productSave,
   itemCreate,
   itemUpdate,

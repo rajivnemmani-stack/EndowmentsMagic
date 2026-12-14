@@ -7,6 +7,7 @@ import { addDays, r2 } from "@/modules/platform/client";
 import { clientsById, partyFact, partyFacts, type PartyKind } from "@/modules/parties";
 import { accountFacts, post, reverse, voucherNumbers } from "@/modules/finance";
 import { creditScore, type CreditScore } from "./credit";
+import { releaseAdvances, takeAdvance, applyAdvances } from "./advances";
 import { duePayments, duePromises, dues } from "./schema";
 import type { DueDTO, DueDirection, DueStatus } from "./types";
 
@@ -106,6 +107,8 @@ export async function createDue(tx: Tx, me: Actor, input: z.infer<typeof DueInpu
       updatedBy: me.username,
     })
     .returning({ id: dues.id });
+  // money the customer paid ahead pays it
+  if (input.direction === "receive") await applyAdvances(tx, me, p.id);
   return { id: row.id, docNo };
 }
 
@@ -178,6 +181,7 @@ export async function recordOldBalance(tx: Tx, me: Actor, clientId: number, inpu
     .insert(dues)
     .values({ orgId: me.orgId, direction: "receive", docNo, clientId: p.id, billNo: null, description, billDate: input.asOn, dueDate: addDays(input.asOn, creditDays), amount: String(amt), accountId: null, voucherId, createdBy: me.username, updatedBy: me.username })
     .returning({ id: dues.id });
+  await applyAdvances(tx, me, p.id);
   return { id: row.id, docNo };
 }
 
@@ -223,12 +227,15 @@ export const CustomerPaymentInput = z.object({
   dueIds: z.array(z.number().int().positive()).max(200).nullish(),
 });
 
+export type CustomerPaymentResult = { applied: { dueId: number; docNo: string; old: boolean; amount: number }[]; advance: { docNo: string; amount: number } | null };
+
 /**
  * Money from a customer that may cover several bills: applied to the named bills, or else to the
  * oldest open bills first (a bill they promised for later is still paid in date order). Each part
- * is an ordinary receipt against its bill.
+ * is an ordinary receipt against its bill. More than they owe (bills not named) is kept as their
+ * advance, for their next bills.
  */
-export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<typeof CustomerPaymentInput>): Promise<{ applied: { dueId: number; docNo: string; old: boolean; amount: number }[] }> {
+export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<typeof CustomerPaymentInput>): Promise<CustomerPaymentResult> {
   const open = await tx
     .select()
     .from(dues)
@@ -239,7 +246,7 @@ export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<type
   const order = input.dueIds?.length ? input.dueIds.map((id) => open.find((d) => d.id === id) ?? null) : open;
   if (order.some((d) => d === null)) throw new ApiError(422, "bad_due", "One of the bills is not open for this customer");
   const owed = r2(order.reduce((s, d) => s + Number(d!.amount) - Number(d!.paid), 0));
-  if (input.amount > owed + 0.001) throw new ApiError(422, "too_much", `The customer owes only ₹${owed}${input.dueIds?.length ? " on those bills" : ""}`);
+  if (input.dueIds?.length && input.amount > owed + 0.001) throw new ApiError(422, "too_much", `The customer owes only ₹${owed} on those bills`);
   let left = r2(input.amount);
   const applied: { dueId: number; docNo: string; old: boolean; amount: number }[] = [];
   for (const d of order) {
@@ -250,7 +257,8 @@ export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<type
     applied.push({ dueId: d!.id, docNo: d!.billNo ?? d!.docNo, old: isOldBalance(d!), amount: part });
     left = r2(left - part);
   }
-  return { applied };
+  const advance = left > 0 ? await takeAdvance(tx, me, { clientId: input.clientId, paidOn: input.paidOn, amount: left, cashAccountId: input.cashAccountId, instrumentRef: input.instrumentRef }) : null;
+  return { applied, advance };
 }
 
 /**
@@ -311,9 +319,12 @@ export async function cancelDue(tx: Tx, me: Actor, dueId: number, reason: string
   if (d.status === "cancelled") return;
   // the bill made the entry and took the stock out, so only cancelling the bill undoes all of it
   if (d.sourceRef && !opts.byBill) throw new ApiError(409, "from_bill", `This is bill ${d.sourceRef}. Cancel the bill instead.`);
-  if (Number(d.paid) > 0) throw new ApiError(409, "has_payments", "Money was already paid against this due, so it can't be cancelled");
+  // what an advance paid goes back to the advance; money paid against it still blocks the cancel
+  const back = await releaseAdvances(tx, me, dueId);
+  if (r2(Number(d.paid) - back) > 0) throw new ApiError(409, "has_payments", "Money was already paid against this due, so it can't be cancelled");
   if (d.voucherId) await reverse(tx, me, d.voucherId, `${d.docNo} cancelled: ${reason}`);
   await tx.update(dues).set({ status: "cancelled", updatedBy: me.username, updatedAt: sql`now()` }).where(eq(dues.id, dueId));
+  if (back > 0 && d.clientId) await applyAdvances(tx, me, d.clientId);
 }
 
 /** Agree a new due date (e.g. the client asked for more time). */
@@ -370,7 +381,7 @@ export async function listDues(orgId: number, direction: DueDirection | "all", o
     updatedAt: d.updatedAt.toISOString(),
     payments: pays
       .filter((p) => p.dueId === d.id)
-      .map((p) => ({ id: p.id, paidOn: p.paidOn, amount: Number(p.amount), cashAccount: accts.get(p.cashAccountId)?.name ?? "", voucherNo: vnos.get(p.voucherId) ?? "", instrumentRef: p.instrumentRef, createdBy: p.createdBy })),
+      .map((p) => ({ id: p.id, paidOn: p.paidOn, amount: Number(p.amount), cashAccount: accts.get(p.cashAccountId)?.name ?? "", voucherNo: vnos.get(p.voucherId) ?? "", instrumentRef: p.instrumentRef, createdBy: p.createdBy, fromAdvance: p.advanceId !== null })),
   }));
 }
 

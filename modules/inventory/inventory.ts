@@ -194,7 +194,31 @@ export async function stockIn(
   await lockItems(tx, [it.id]);
   const lot = await newLot(tx, me, it, { receivedOn: input.date, storageId: input.storageId, lotNo: input.lotNo, expiryDate: input.expiryDate, unitCost: input.unitCost });
   await insertMoves(tx, me, [{ lotId: lot.id, itemId: it.id, type: "receipt", qty: input.qty, date: input.date, doc: input.doc, note: input.note }]);
+  await coverShortSales(tx, me, { lotId: lot.id, itemId: it.id, qty: input.qty, date: input.date, doc: input.doc });
   return { lotId: lot.id, lotNo: lot.lotNo };
+}
+
+/**
+ * Stock that arrives first covers what was sold before it was entered (a shop that billed more
+ * than the app knew of): the short batch is filled from the new one. That stock was costed at the
+ * expected cost when it was sold; the difference to what it really cost goes to the cost of goods.
+ */
+async function coverShortSales(tx: Tx, me: Actor, o: { lotId: number; itemId: number; qty: number; date: string; doc: string }) {
+  const short = (await lotBalances(tx, me.orgId, [o.itemId])).filter((l) => l.balance < 0).sort((a, b) => a.receivedOn.localeCompare(b.receivedOn) || a.id - b.id);
+  if (!short.length) return;
+  const doc = `${o.doc}-F${o.itemId}`;
+  let left = q3(o.qty);
+  const rows: Move[] = [];
+  for (const l of short) {
+    if (left <= 0) break;
+    const x = q3(Math.min(left, -l.balance));
+    const date = o.date > l.receivedOn ? o.date : l.receivedOn;
+    rows.push({ lotId: o.lotId, itemId: o.itemId, type: "adjustment", qty: -x, date, doc, note: "Covers stock sold before it was entered" });
+    rows.push({ lotId: l.id, itemId: o.itemId, type: "adjustment", qty: x, date, doc, note: "Covered by stock that came in" });
+    left = q3(left - x);
+  }
+  await insertMoves(tx, me, rows);
+  await publishMaterialsOut(tx, me, doc, rows[0].date, "sale");
 }
 
 /** Usable (unexpired) stock that could cover each line on a date — nothing is changed. */
@@ -206,7 +230,8 @@ export async function availability(db: Executor, orgId: number, lines: { itemId:
 export async function usableStock(db: Executor, orgId: number, itemIds: number[]): Promise<Map<number, number>> {
   const today = todayIST();
   const out = new Map<number, number>();
-  for (const l of await lotBalances(db, orgId, itemIds)) if (l.balance > 0 && !isExpired(l.expiryDate, today)) out.set(l.itemId, q3((out.get(l.itemId) ?? 0) + l.balance));
+  // a short batch (sold before it was entered) counts against it
+  for (const l of await lotBalances(db, orgId, itemIds)) if (l.balance < 0 || !isExpired(l.expiryDate, today)) out.set(l.itemId, q3((out.get(l.itemId) ?? 0) + l.balance));
   return out;
 }
 
@@ -214,15 +239,39 @@ export async function usableStock(db: Executor, orgId: number, itemIds: number[]
 export async function stockOut(
   tx: Tx,
   me: Actor,
-  input: { lines: { itemId: number; qty: number }[]; date: string; doc: string; note: string; shortageHint?: string | "bill"; reason?: "issue" | "sale" },
-) {
+  input: { lines: { itemId: number; qty: number }[]; date: string; doc: string; note: string; shortageHint?: string | "bill"; reason?: "issue" | "sale"; allowShort?: boolean },
+): Promise<{ short: { itemId: number; name: string; unit: string; had: number; wanted: number }[] }> {
   assertNotFuture(input.date);
   await lockItems(tx, input.lines.map((l) => l.itemId));
   const plan = await allocate(tx, me.orgId, input.lines, input.date);
   const short = plan.filter((p) => p.available < p.wanted);
-  if (short.length) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "", input.date);
+  if (short.length && !input.allowShort) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "", input.date);
   await insertMoves(tx, me, plan.flatMap((p) => p.allocations.map((a) => ({ lotId: a.lotId, itemId: p.itemId, type: "issue" as const, qty: -a.qty, date: input.date, doc: input.doc, note: input.note }))));
+  // sold more than the app knew of (a shop that doesn't always know its stock): the rest comes out
+  // of a short batch at the expected cost, so profit stays right; stock shows below zero until what
+  // was bought is entered (which then fills it, see coverShortSales)
+  const out: { itemId: number; name: string; unit: string; had: number; wanted: number }[] = [];
+  for (const p of short) {
+    const it = await getItem(tx, me.orgId, p.itemId);
+    const facts = (await itemFacts(tx, me.orgId, { ids: [p.itemId] }))[0];
+    const lot = await newLot(tx, me, it, { receivedOn: input.date, lotNo: `SHORT-${input.doc}`.slice(0, 40), unitCost: await expectedCost(tx, me.orgId, p.itemId, it.purchasePrice) });
+    await insertMoves(tx, me, [{ lotId: lot.id, itemId: p.itemId, type: "issue", qty: -q3(p.wanted - p.available), date: input.date, doc: input.doc, note: `${input.note} (more than was in stock)` }]);
+    out.push({ itemId: p.itemId, name: it.name, unit: facts?.unit ?? "", had: p.available, wanted: p.wanted });
+  }
   await publishMaterialsOut(tx, me, input.doc, input.date, input.reason ?? "issue");
+  return { short: out };
+}
+
+/** What one unit is expected to cost: its cost price, else what the last batch cost, else nothing. */
+async function expectedCost(db: Executor, orgId: number, itemId: number, purchasePrice: string | null): Promise<number> {
+  if (purchasePrice !== null) return Number(purchasePrice);
+  const [last] = await db
+    .select({ cost: stockLots.unitCost })
+    .from(stockLots)
+    .where(and(eq(stockLots.orgId, orgId), eq(stockLots.itemId, itemId), sql`${stockLots.unitCost} is not null`))
+    .orderBy(desc(stockLots.receivedOn), desc(stockLots.id))
+    .limit(1);
+  return last ? Number(last.cost) : 0;
 }
 
 /** Undo what a document (and any earlier put-backs of it) did, as a new document `${doc}-R<n>`. */
@@ -427,6 +476,11 @@ export async function stockOverview(me: Actor, type: ItemType): Promise<StockRow
     const win = soonWindow(it.shelfLifeDays);
     let onHand = 0, soon = 0, expired = 0, value = 0;
     let next: string | null = null;
+    // sold before it was entered: stock shows below zero (and its expected cost off the worth)
+    for (const l of lots.filter((x) => x.itemId === it.id && x.balance < 0)) {
+      onHand += l.balance;
+      value += l.balance * Number(l.unitCost ?? 0);
+    }
     for (const l of mine) {
       if (isExpired(l.expiryDate, today)) expired += l.balance;
       else {

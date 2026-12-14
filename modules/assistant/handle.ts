@@ -187,7 +187,7 @@ async function ownerMessage(me: Actor, m: { inboxId: number; from: string; body:
       const lines = st.open.map((o) => `${o.old ? "Old balance" : `${o.billNo} (${nice(o.billDate)})`}: ${formatRupees(o.balance)}${o.promisedOn ? `, promised ${nice(o.promisedOn)}` : ""}`);
       const g = scores.get(who.id);
       const grade = g && g.grade !== "new" ? `\nReliability ${g.grade} (${g.score}/100)${g.reasons.length ? `: ${g.reasons.join(", ")}` : ""}` : "";
-      await say(st.open.length ? `${who.name} owes ${formatRupees(st.balance)}${grade}\n${lines.join("\n")}` : `${who.name} owes nothing.${grade}`);
+      await say(st.open.length ? `${who.name} owes ${formatRupees(st.balance)}${grade}\n${lines.join("\n")}` : `${who.name} ${standing(st)}.${grade}`);
       return "statement sent";
     }
     case "payment": {
@@ -197,14 +197,18 @@ async function ownerMessage(me: Actor, m: { inboxId: number; from: string; body:
       const cash = (await listAccounts(me.orgId)).find((a) => a.isCash && a.active);
       if (!cash) return (await say("No cash account is set up."), "no cash account");
       const st = await customerStatement(me.orgId, who.id);
-      if (st.balance <= 0) return (await say(`${who.name} owes nothing.`), "nothing owed");
-      if (c.amount !== null && c.amount > st.balance) return (await say(`${who.name} owes only ${formatRupees(st.balance)}.`), "too much");
-      const amount = c.amount ?? st.balance;
+      const owed = Math.max(st.balance, 0);
+      // nothing owed and no amount: nothing to guess (money paid ahead needs its amount)
+      if (owed <= 0 && c.amount === null) return (await say(`${who.name} ${standing(st)}. To keep money as their advance, say the amount, e.g. "${who.name} paid 500".`), "nothing owed");
+      const amount = c.amount ?? owed;
+      const extra = Math.round((amount - owed) * 100) / 100;
       const payload: PaymentDraft = { kind: "payment", clientId: who.id, amount, paidOn: today, cashAccountId: cash.id };
       const summary =
-        amount >= st.balance
-          ? `Received ${formatRupees(amount)} from ${who.name} (${cash.name}): all ${st.open.length === 1 ? "of their bill" : `${st.open.length} bills`} cleared.\n\nReply YES to save, NO to drop.`
-          : `Received ${formatRupees(amount)} from ${who.name} (${cash.name}), oldest bills first.\nThey will owe ${formatRupees(st.balance - amount)}.\n\nReply YES to save, NO to drop.`;
+        extra > 0
+          ? `Received ${formatRupees(amount)} from ${who.name} (${cash.name}).\n${owed > 0 ? `${formatRupees(owed)} clears what they owe; the other ` : "They owe nothing, so all "}${formatRupees(extra)} is kept as their advance, for their next bill.\n\nReply YES to save, NO to drop.`
+          : amount >= owed
+            ? `Received ${formatRupees(amount)} from ${who.name} (${cash.name}): all ${st.open.length === 1 ? "of their bill" : `${st.open.length} bills`} cleared.\n\nReply YES to save, NO to drop.`
+            : `Received ${formatRupees(amount)} from ${who.name} (${cash.name}), oldest bills first.\nThey will owe ${formatRupees(owed - amount)}.\n\nReply YES to save, NO to drop.`;
       await saveDraft(me, m, payload, summary);
       return "payment draft";
     }
@@ -267,7 +271,9 @@ async function pickClient(me: Actor, name: string, phone: string) {
 async function confirmDraft(me: Actor, d: Draft): Promise<string> {
   const db = await getDb();
   if (d.kind === "bill") {
-    const r = await db.transaction((tx) => createBill(tx, me, { clientId: d.clientId, billDate: d.billDate, dueDate: null, lines: d.lines, notes: null }, "whatsapp"));
+    // he doesn't always know his stock: the bill goes through, with a word about what was short
+    const r = await db.transaction((tx) => createBill(tx, me, { clientId: d.clientId, billDate: d.billDate, dueDate: null, lines: d.lines, notes: null, allowShort: true }, "whatsapp"));
+    const shortNote = r.short.map((s) => `\nNote: only ${s.had} ${s.unit} of ${s.name} was in stock. Stock shows below zero until you add what you bought.`).join("");
     const st = await customerStatement(me.orgId, d.clientId);
     const client = (await listClients(me.orgId)).find((x) => x.id === d.clientId);
     let sent = "";
@@ -287,11 +293,19 @@ async function confirmDraft(me: Actor, d: Draft): Promise<string> {
       });
       sent = `\nSent to ${client.name}.`;
     }
-    return `Saved ${r.docNo}: ${formatRupees(r.total)}.\n${st.client.name} now owes ${formatRupees(st.balance)}.${sent}`;
+    return `Saved ${r.docNo}: ${formatRupees(r.total)}.\n${st.client.name} now ${standing(st)}.${sent}${shortNote}`;
   }
   const r = await db.transaction((tx) => receiveFromCustomer(tx, me, { clientId: d.clientId, paidOn: d.paidOn, amount: d.amount, cashAccountId: d.cashAccountId, instrumentRef: null, dueIds: null }));
   const st = await customerStatement(me.orgId, d.clientId);
-  return `Saved ${formatRupees(d.amount)} from ${st.client.name}: ${r.applied.map((a) => `${a.old ? "Old balance" : a.docNo} ${formatRupees(a.amount)}`).join(", ")}.\nThey owe ${formatRupees(st.balance)} now.`;
+  const parts = [...r.applied.map((a) => `${a.old ? "Old balance" : a.docNo} ${formatRupees(a.amount)}`), ...(r.advance ? [`${formatRupees(r.advance.amount)} kept as their advance`] : [])];
+  return `Saved ${formatRupees(d.amount)} from ${st.client.name}: ${parts.join(", ")}.\n${st.client.name} now ${standing(st)}.`;
+}
+
+/** "owes ₹500", "has ₹200 paid ahead" or "owes nothing". */
+function standing(st: { balance: number; advance: number }): string {
+  if (st.balance > 0) return `owes ${formatRupees(st.balance)}`;
+  if (st.advance > 0) return `has ${formatRupees(st.advance)} paid ahead (used by their next bill)`;
+  return "owes nothing";
 }
 
 // ---------------------------------------------------------------- customers

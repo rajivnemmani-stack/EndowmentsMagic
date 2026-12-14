@@ -191,7 +191,9 @@ export function BillSheet({ id, setup, nav, onClose }: { id: number; setup: Setu
 
         {b.status === "posted" && (
           <dl className="grid grid-cols-2 gap-y-1 rounded-xl bg-neutral-50 px-3 py-2.5 text-sm print:bg-white print:px-0">
-            <dt className="text-neutral-600">{tr("Received")}</dt><dd className="text-right tabular-nums">{rs(b.received)}</dd>
+            {b.received > b.fromAdvance && <><dt className="text-neutral-600">{tr("Received")}</dt><dd className="text-right tabular-nums">{rs(b.received - b.fromAdvance)}</dd></>}
+            {b.fromAdvance > 0 && <><dt className="text-neutral-600">{tr("From their advance")}</dt><dd className="text-right tabular-nums" data-testid="bill-from-advance">{rs(b.fromAdvance)}</dd></>}
+            {b.received === 0 && <><dt className="text-neutral-600">{tr("Received")}</dt><dd className="text-right tabular-nums">{rs(0)}</dd></>}
             <dt className="font-semibold">{tr("Balance on this bill")}</dt><dd className="text-right font-semibold tabular-nums" data-testid="bill-balance">{rs(b.balance)}</dd>
             {owedBefore > 0 && <><dt className="text-neutral-600">{tr("Earlier bills not paid")}</dt><dd className="text-right tabular-nums">{rs(owedBefore)}</dd></>}
             {owedBefore > 0 && <><dt className="font-semibold">{tr("Total owed")}</dt><dd className="text-right font-semibold tabular-nums">{rs(owedBefore + b.balance)}</dd></>}
@@ -217,7 +219,8 @@ export function BillSheet({ id, setup, nav, onClose }: { id: number; setup: Setu
             {open && can("payments.edit") && b.dueId !== null && <button type="button" onClick={() => { setNote(null); setMode("pay"); }} className={moneyBtn} data-testid="bill-pay">{tr("Money received for this bill")}</button>}
             {open && can("payments.edit") && b.dueId !== null && <button type="button" onClick={() => { setNote(null); setMode("promise"); }} className={secondaryBtn} data-testid="bill-promise">{tr("Promise date")}</button>}
             <button type="button" onClick={() => nav.go({ customer: b.clientId, bill: null })} className={secondaryBtn}>{tr("Customer account")}</button>
-            {b.status === "posted" && b.received === 0 && can("billing.edit") && (
+            {/* what their advance paid goes back to it; money paid for the bill itself keeps it */}
+            {b.status === "posted" && b.received === b.fromAdvance && can("billing.edit") && (
               <button type="button" onClick={() => { setNote(null); setMode("cancel"); }} className={`${secondaryBtn} border-red-200 text-red-700 hover:bg-red-50`} data-testid="bill-cancel">{tr("Cancel bill")}</button>
             )}
           </div>

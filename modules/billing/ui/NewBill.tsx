@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { addDays, formatDay, send, todayIST, useI18n, useJson } from "@/modules/platform/client";
+import { useBusiness } from "@/modules/identity/client";
+import { addDays, ApiRejected, formatDay, send, todayIST, useI18n, useJson } from "@/modules/platform/client";
 import type { CustomerRowDTO } from "../types";
 import { field, Field, Notice, type Note, primaryBtn, qty as fmtQty, rs, secondaryBtn, Sheet, type Setup, useFailure } from "./kit";
 import { CustomerPicker, ProductPicker } from "./pickers";
@@ -28,6 +29,10 @@ export function NewBill({ setup, customerId, onClose, onSaved }: { setup: Setup;
   const [notes, setNotes] = useState("");
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
+  const { trade } = useBusiness();
+  // more than the app's stock: a warning he can save past (he doesn't always know his stock).
+  // It belongs to these lines and date; any change asks again.
+  const [shortWarn, setShortWarn] = useState<{ sig: string; text: string } | null>(null);
   const { data: r } = useJson<{ rates: Record<number, number> }>(client ? `/api/bills/rates?clientId=${client.id}&date=${billDate}` : null, { reset: true });
   // null while the bill date's rates load, so nothing shows or saves at another day's rates
   const rates = r?.rates ?? null;
@@ -43,8 +48,12 @@ export function NewBill({ setup, customerId, onClose, onSaved }: { setup: Setup;
   const total = lines.reduce((s, l) => s + amount(l), 0);
   const set = (i: number, patch: Partial<Line>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
-  async function save() {
+  const sig = JSON.stringify([billDate, lines]);
+  const warn = shortWarn?.sig === sig ? shortWarn.text : null;
+
+  async function save(allowShort = false) {
     setNote(null);
+    setShortWarn(null);
     if (!client) return setNote({ ok: false, text: tr("Choose the customer") });
     if (!lines.length) return setNote({ ok: false, text: tr("Add at least one item") });
     for (const l of lines) {
@@ -58,11 +67,12 @@ export function NewBill({ setup, customerId, onClose, onSaved }: { setup: Setup;
       const res = await send<{ id: number }>(
         "/api/bills",
         "POST",
-        { clientId: client.id, billDate, dueDate: due, notes: notes.trim() || null, lines: lines.map((l) => ({ itemId: l.itemId, qty: num(l.qty), rate: l.rate === null ? null : num(l.rate) })) },
+        { clientId: client.id, billDate, dueDate: due, notes: notes.trim() || null, lines: lines.map((l) => ({ itemId: l.itemId, qty: num(l.qty), rate: l.rate === null ? null : num(l.rate) })), ...(allowShort ? { allowShort: true } : {}) },
         `Bill to ${client.name}`,
       );
       onSaved(res.id);
     } catch (x) {
+      if (trade && x instanceof ApiRejected && x.code === "shortage") return setShortWarn({ sig, text: tr(x.message) });
       setNote(fail(x));
     } finally {
       setBusy(false);
@@ -166,6 +176,15 @@ export function NewBill({ setup, customerId, onClose, onSaved }: { setup: Setup;
           </>
         )}
         <Notice note={note} />
+        {warn && (
+          <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="bill-short">
+            <p>{warn}</p>
+            <p>{tr("If you do have it, save anyway: the stock will show below zero until you add what you bought.")}</p>
+            <button type="button" onClick={() => void save(true)} disabled={busy} className="rounded-md bg-amber-700 px-4 py-1.5 font-semibold text-white disabled:opacity-50" data-testid="bill-save-anyway">
+              {tr("Save anyway")}
+            </button>
+          </div>
+        )}
       </div>
     </Sheet>
   );

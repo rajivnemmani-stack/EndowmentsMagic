@@ -79,8 +79,8 @@ export const TRADE_ROLES: { code: string; name: string; description: string; per
   {
     code: "staff",
     name: "Staff",
-    description: "Makes bills, checks stock and records stock bought. Can't take money, see profit, change prices or add people",
-    permissions: ["billing.view", "billing.edit", "masters.view", "inventory.view", "inventory.move", "purchases.view", "purchases.receive", "messages.view"],
+    description: "Makes bills and checks stock. Stays out of money: can't take money, see profit or what stock cost, record purchases, change prices or add people",
+    permissions: ["billing.view", "billing.edit", "masters.view", "inventory.view", "inventory.move", "messages.view"],
   },
   {
     code: "viewer",
@@ -89,6 +89,12 @@ export const TRADE_ROLES: { code: string; name: string; description: string; per
     permissions: ["billing.view", "payments.view", "masters.view", "inventory.view", "purchases.view", "reports.view", "messages.view", "accounts.view"],
   },
 ];
+
+/**
+ * Staff rights as earlier releases set them up. A business whose Staff role is still exactly one of
+ * these (nobody changed it) is moved to the current Staff rights; one the owner changed is left alone.
+ */
+export const OLD_TRADE_STAFF: Permission[][] = [["billing.view", "billing.edit", "masters.view", "inventory.view", "inventory.move", "purchases.view", "purchases.receive", "messages.view"]];
 
 /** Seeded test accounts (POC). Passwords are printed in the README; change them before any real use. */
 export const SEED_USERS = [

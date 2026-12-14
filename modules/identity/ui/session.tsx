@@ -2,7 +2,7 @@
 import { ENTITY_KEY, fillNodes, useI18n, type Vars } from "@/modules/platform/client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { businessKind, type BusinessKind, type WordKey, wordsFor } from "../business";
 import type { Permission } from "../permissions";
 import type { MeDTO } from "../types";
@@ -104,9 +104,17 @@ function RouteGuard({ me, loading }: { me: MeDTO | null; loading: boolean }) {
   return null;
 }
 
+const noSubscribe = () => () => {};
+const SIGNED_OUT_CAN = () => false;
+
 export function useSession(): Session {
   const v = useContext(Ctx);
+  // While a part of the page is still hydrating it must render what the server did (no one signed
+  // in yet), even if the session arrived first: else React throws the page's HTML away and
+  // logs a hydration error. Right after, it renders again with the session.
+  const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false);
   if (!v) throw new Error("useSession outside SessionProvider");
+  if (!hydrated && v.me) return { ...v, me: null, loading: true, can: SIGNED_OUT_CAN, viewer: { can: SIGNED_OUT_CAN, modules: [], isPlatformAdmin: false } };
   return v;
 }
 

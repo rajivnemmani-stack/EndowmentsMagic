@@ -3,7 +3,7 @@ import type { Executor } from "@/modules/platform";
 import { hashPassword } from "./password";
 import { and, eq, inArray } from "drizzle-orm";
 import type { BusinessKind } from "./business";
-import { ADMIN_PERMISSIONS, SEED_USERS, SYSTEM_ROLES, TRADE_ROLES } from "./permissions";
+import { ADMIN_PERMISSIONS, OLD_TRADE_STAFF, SEED_USERS, SYSTEM_ROLES, TRADE_ROLES } from "./permissions";
 import { roles, userAccess, users } from "./schema";
 
 /**
@@ -24,6 +24,12 @@ export async function ensureSystemRoles(db: Executor, orgId: number, kind: Busin
           .set({ name: r.name, description: r.description, permissions: r.permissions })
           .where(and(eq(roles.orgId, orgId), eq(roles.code, r.code), eq(roles.isSystem, true), eq(roles.name, temple.name)));
     }
+    // Staff rights narrowed in a later release: an unchanged Staff role follows
+    const staff = TRADE_ROLES.find((r) => r.code === "staff")!;
+    const [mine] = await db.select({ id: roles.id, permissions: roles.permissions }).from(roles).where(and(eq(roles.orgId, orgId), eq(roles.code, "staff"), eq(roles.isSystem, true)));
+    const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+    if (mine && OLD_TRADE_STAFF.some((old) => same(mine.permissions as string[], old)))
+      await db.update(roles).set({ permissions: staff.permissions, description: staff.description }).where(eq(roles.id, mine.id));
     const templeOnly = SYSTEM_ROLES.map((r) => r.code).filter((c) => !TRADE_ROLES.some((t) => t.code === c));
     const unused = await db
       .select({ id: roles.id })

@@ -82,7 +82,13 @@ export function CustomersTab({ nav, setup }: { nav: Nav; setup: Setup | null }) 
                 </span>
               </span>
               <span className="shrink-0 text-right">
-                {c.balance > 0 ? <span className="block font-semibold tabular-nums">{rs(c.balance)}</span> : <span className="block text-sm text-neutral-400">{tr("nothing due")}</span>}
+                {c.balance > 0 ? (
+                  <span className="block font-semibold tabular-nums">{rs(c.balance)}</span>
+                ) : c.advance > 0 ? (
+                  <span className="block text-sm font-medium text-sky-800" data-testid="customer-row-advance">{tr("{amount} paid ahead", { amount: rs(c.advance) })}</span>
+                ) : (
+                  <span className="block text-sm text-neutral-400">{tr("nothing due")}</span>
+                )}
                 {c.overdue > 0 && <LateText now={c.credit.now} amount={c.overdue} />}
                 {c.promisedOn && c.balance > 0 && <span className="block text-xs text-sky-800">{tr("promised {date}", { date: formatDayShort(c.promisedOn, locale) })}</span>}
               </span>
@@ -138,8 +144,17 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
       ) : (
         <div className="space-y-4 p-4">
           <div className="rounded-xl bg-neutral-50 px-4 py-3">
-            <div className="text-sm text-neutral-600">{tr("Owes you")}</div>
-            <div className="text-3xl font-semibold tabular-nums" data-testid="customer-balance">{rs(st.balance)}</div>
+            {st.advance > 0 ? (
+              <>
+                <div className="text-sm text-neutral-600">{tr("Paid ahead (for their next bill)")}</div>
+                <div className="text-3xl font-semibold tabular-nums text-sky-800" data-testid="customer-advance">{rs(st.advance)}</div>
+              </>
+            ) : (
+              <>
+                <div className="text-sm text-neutral-600">{tr("Owes you")}</div>
+                <div className="text-3xl font-semibold tabular-nums" data-testid="customer-balance">{rs(st.balance)}</div>
+              </>
+            )}
             <div className="mt-1 flex flex-wrap gap-1.5">
               {row && row.overdue > 0 && <LatePill now={row.credit.now} amount={row.overdue} />}
               {promised && <Pill tone="blue">{tr("promised {date}", { date: formatDay(promised, locale) })}</Pill>}
@@ -151,7 +166,7 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
           {row && <CreditCard credit={row.credit} />}
 
           <div className="grid grid-cols-2 gap-2 text-sm sm:text-base">
-            {can("payments.edit") && st.balance > 0 && <button type="button" onClick={() => setMode("money")} className={moneyBtn} data-testid="customer-money">{tr("Money received")}</button>}
+            {can("payments.edit") && <button type="button" onClick={() => setMode("money")} className={moneyBtn} data-testid="customer-money">{tr("Money received")}</button>}
             {can("billing.edit") && <button type="button" onClick={() => nav.go({ new: "bill" })} className={primaryBtn} data-testid="customer-bill">+ {tr("New bill")}</button>}
             {can("payments.edit") && st.balance > 0 && <button type="button" onClick={() => { setNote(null); setMode(mode === "promise" ? null : "promise"); }} className={secondaryBtn} data-testid="customer-promise">{tr("Promise date")}</button>}
             {st.balance > 0 && (
@@ -192,7 +207,7 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
                   <li key={`${p.voucherNo}-${p.billNo}`} className="flex items-center justify-between gap-3 px-3 py-2">
                     <span className="min-w-0">
                       <span className="block">{formatDay(p.paidOn, locale)}</span>
-                      <span className="block truncate text-xs text-neutral-500">{tr("for {bill}", { bill: p.old ? tr("Old balance") : p.billNo })}</span>
+                      <span className="block truncate text-xs text-neutral-500">{p.advance ? tr("kept as their advance, for their next bills") : tr("for {bill}", { bill: p.old ? tr("Old balance") : p.billNo })}</span>
                     </span>
                     <b className="shrink-0 tabular-nums text-emerald-800">{rs(p.amount)}</b>
                   </li>

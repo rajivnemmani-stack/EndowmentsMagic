@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, APIResponse, Page } from "@playwright/test";
+import { addDays, todayIST } from "@/modules/platform/dates";
 
 /** A fresh month per test run so leftover data never interferes. */
 export function freshPeriod(): string {
@@ -115,4 +116,68 @@ export async function getJson<T = any>(ctx: APIRequestContext, url: string): Pro
     if (!String(e).includes("ECONNRESET")) throw e;
     return (await (await ctx.get(url)).json()) as T;
   }
+}
+
+async function ok(res: APIResponse) {
+  if (!res.ok()) throw new Error(`${res.url()}: ${res.status()} ${await res.text()}`);
+}
+
+export interface Shop {
+  tag: string;
+  owner: string;
+  /** the owner's WhatsApp number */
+  phone: string;
+  product: string;
+  productId: number;
+  customer: string;
+  customerId: number;
+  r: APIRequestContext;
+}
+
+/** A new trading business with one product (10 in stock at ₹20, sold at ₹30) and one customer. */
+export async function newShop(page: Page): Promise<Shop> {
+  // letters only, so a WhatsApp line like "15 Kumkum abcde" reads one way
+  const tag = Array.from({ length: 5 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
+  const owner = `dec${tag}`;
+  const phone = `+9190${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
+  const r = page.request;
+  await actAs(page, "admin");
+  const made = await r.post("/api/platform/businesses", { data: { name: `Decisions ${tag}`, nameLocal: null, plan: "trade", orgType: "retail", localLanguage: "te", owner: { displayName: "Vishwas", username: owner, email: `${owner}@example.com`, phone, access: "password", password: "first-pass-123" } } });
+  await ok(made);
+  await r.post("/api/auth/switch", { data: { username: owner } });
+  await ok(await r.post("/api/auth/password", { data: { current: "first-pass-123", next: "second-pass-456" } }));
+  const units = (await getJson(r, "/api/masters")).units as { id: number; code: string }[];
+  const product = `Kumkum ${tag}`;
+  const item = await r.post("/api/items", { data: { itemType: "finished_good", name: product, unitId: units.find((u) => u.code === "pcs")!.id, categoryId: null, purchasePrice: 20 } });
+  await ok(item);
+  const productId = ((await getJson(r, "/api/bills/setup")).products as { id: number; name: string }[]).find((p) => p.name === product)!.id;
+  const today = todayIST();
+  await ok(await r.post("/api/prices", { data: { effectiveFrom: today, groupId: null, note: null, prices: [{ itemId: productId, price: 30 }] } }));
+  const opened = await r.post("/api/inventory/opening", { data: { date: addDays(today, -5), lines: [{ itemId: productId, qty: 10, unitCost: 20 }] } });
+  await ok(opened);
+  const customer = `Lakshmi Stores ${tag}`;
+  await ok(await r.post("/api/clients", { data: { name: customer, creditDays: 30 } }));
+  const customerId = ((await getJson(r, "/api/clients")).clients as { id: number; name: string }[]).find((c) => c.name === customer)!.id;
+  return { tag, owner, phone, product, productId, customer, customerId, r };
+}
+
+
+/** Another product in the signed-in shop (sold by `unit`, at `price` from today); returns its id. */
+export async function addProduct(r: APIRequestContext, name: string, unit: "pcs" | "doz", price: number): Promise<number> {
+  const units = (await getJson(r, "/api/masters")).units as { id: number; code: string }[];
+  await ok(await r.post("/api/items", { data: { itemType: "finished_good", name, unitId: units.find((u) => u.code === unit)!.id, categoryId: null } }));
+  const id = ((await getJson(r, "/api/bills/setup")).products as { id: number; name: string }[]).find((p) => p.name === name)!.id;
+  await ok(await r.post("/api/prices", { data: { effectiveFrom: todayIST(), groupId: null, note: null, prices: [{ itemId: id, price }] } }));
+  return id;
+}
+
+/** A Staff login in the signed-in shop, ready to use (no password change asked). */
+export async function addStaff(r: APIRequestContext, username: string): Promise<void> {
+  const roles = (await getJson(r, "/api/users")).roles as { id: number; name: string }[];
+  await ok(await r.post("/api/users", { data: { username, displayName: "Ravi", phone: null, email: null, roleId: roles.find((x) => x.name === "Staff")!.id, password: "staff-pass-123", mustChangePassword: false } }));
+}
+
+/** Sign in as someone else (the POC switch). */
+export async function switchTo(r: APIRequestContext, username: string): Promise<void> {
+  await ok(await r.post("/api/auth/switch", { data: { username } }));
 }

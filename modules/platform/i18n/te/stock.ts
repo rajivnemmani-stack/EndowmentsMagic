@@ -240,4 +240,7 @@ export const stock: Dictionary = {
   "Issued {qty} {unit} {name}": "ఇచ్చింది {qty} {unit} {name}",
   "Count correction {name} lot {lot}": "లెక్క సవరణ {name} లాట్ {lot}",
   "Write off {n} expired lots": "గడువు ముగిసిన {n} లాట్లు తొలగింపు",
+  "Sold more than was entered. Add what you bought.": "నమోదు చేసిన దానికంటే ఎక్కువ అమ్మారు. మీరు కొన్నది నమోదు చేయండి.",
+  "The owner sees this on their Home and says OK before the stock changes.": "యజమాని దీన్ని తమ హోమ్‌లో చూసి సరే అన్న తర్వాతే స్టాక్ మారుతుంది.",
+  "Send to the owner": "యజమానికి పంపండి",
 };

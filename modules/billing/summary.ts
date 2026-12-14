@@ -1,6 +1,6 @@
 import "server-only";
 import { balancesByCode, listAccounts } from "@/modules/finance";
-import { listDues } from "@/modules/payments";
+import { advancesReceived, listDues } from "@/modules/payments";
 import { billLateness } from "@/modules/payments/client";
 import { getDb } from "@/modules/platform";
 import { r2 } from "@/modules/platform/client";
@@ -12,13 +12,14 @@ import type { TradeSummaryDTO } from "./types";
  *   sales, cost of the goods sold, other expenses, profit; money received; what customers owe.
  */
 export async function tradeSummary(orgId: number, from: string, to: string, today: string): Promise<TradeSummaryDTO> {
-  await getDb();
-  const [accounts, period, upToNow, dues, bills] = await Promise.all([
+  const db = await getDb();
+  const [accounts, period, upToNow, dues, bills, advances] = await Promise.all([
     listAccounts(orgId),
     balancesByCode([orgId], from, to),
     balancesByCode([orgId], null, today),
     listDues(orgId, "receive"),
     listBills(orgId, { from, to }),
+    advancesReceived(db, orgId, { from, to }),
   ]);
   const bal = (m: Map<string, Map<number, number>>, code: string) => m.get(code)?.get(orgId) ?? 0;
   let income = 0;
@@ -33,7 +34,9 @@ export async function tradeSummary(orgId: number, from: string, to: string, toda
     }
   }
   const open = dues.filter((d) => d.balance > 0 && d.status !== "cancelled" && d.status !== "settled");
-  const received = dues.flatMap((d) => d.payments).filter((p) => p.paidOn >= from && p.paidOn <= to).reduce((s, p) => s + p.amount, 0);
+  // money that came in: payments, and advances when they came (a bill using an advance is not new money)
+  const received =
+    dues.flatMap((d) => d.payments).filter((p) => !p.fromAdvance && p.paidOn >= from && p.paidOn <= to).reduce((s, p) => s + p.amount, 0) + advances.reduce((s, a) => s + a.amount, 0);
   const owing = new Map<number, { name: string; balance: number; overdue: number; promisedOn: string | null }>();
   for (const d of open) {
     const e = owing.get(d.partyId) ?? { name: d.partyName, balance: 0, overdue: 0, promisedOn: null };

@@ -318,6 +318,7 @@ export async function markReminded(db: Executor, orgId: number, dueIds: number[]
 export async function cancelDue(tx: Tx, me: Actor, dueId: number, reason: string, opts: { byBill?: boolean } = {}): Promise<void> {
   const d = await loadDue(tx, me.orgId, dueId);
   if (d.status === "cancelled") return;
+  if (d.clientId) await lockCustomer(tx, me.orgId, d.clientId);
   // the bill made the entry and took the stock out, so only cancelling the bill undoes all of it
   if (d.sourceRef && !opts.byBill) throw new ApiError(409, "from_bill", `This is bill ${d.sourceRef}. Cancel the bill instead.`);
   // what an advance paid goes back to the advance; money paid against it still blocks the cancel

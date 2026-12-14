@@ -5,7 +5,7 @@ import { itemFacts } from "@/modules/catalog";
 import { publish } from "@/modules/events";
 import { businessKind, type Actor } from "@/modules/identity";
 import { putBack, stockOut } from "@/modules/inventory";
-import { clientsById } from "@/modules/parties";
+import { clientsById, lockClient } from "@/modules/parties";
 import { advancesLeft, advancesReceived, cancelDue, dueForBill, isOldBalance, listDues, releaseAdvances, trackReceivable, applyAdvances } from "@/modules/payments";
 import { ApiError, assertNotFuture, day, type Executor, getDb, nextDocNo, optionalText, stockQty, type Tx } from "@/modules/platform";
 import { addDays, q3, r2, todayIST } from "@/modules/platform/client";
@@ -65,6 +65,8 @@ export async function createBill(
   const client = (await clientsById(tx, me.orgId, [input.clientId])).get(input.clientId);
   if (!client) throw new ApiError(404, "not_found", "Customer not found");
   if (!client.active) throw new ApiError(422, "inactive", `${client.name} is not active`);
+  // the customer first, then the stock: every path that touches a customer's money locks in this order
+  await lockClient(tx, me.orgId, client.id);
   const ids = input.lines.map((l) => l.itemId);
   if (new Set(ids).size !== ids.length) throw new ApiError(422, "duplicate", "An item appears twice on the bill");
   const facts = new Map((await itemFacts(tx, me.orgId, { ids })).map((f) => [f.id, f]));
@@ -120,6 +122,8 @@ export async function cancelBill(tx: Tx, me: Actor, id: number, reason: string):
   const [b] = await tx.select().from(bills).where(and(eq(bills.id, id), eq(bills.orgId, me.orgId)));
   if (!b) throw new ApiError(404, "not_found", "Bill not found");
   if (b.status === "cancelled") return;
+  // the customer before the stock, as a new bill does (else the two can deadlock)
+  await lockClient(tx, me.orgId, b.clientId);
   const due = await dueForBill(tx, me.orgId, b.docNo);
   // what their advance paid goes back to the advance; money paid for this bill itself blocks the cancel
   const back = due ? await releaseAdvances(tx, me, due.id) : 0;
@@ -214,6 +218,7 @@ export async function customerStatement(orgId: number, clientId: number): Promis
   const advance = (await advancesLeft(db, orgId, [clientId])).get(clientId) ?? 0;
   const fromAdvances = dues.reduce((s, d) => s + d.payments.filter((p) => p.fromAdvance).reduce((t, p) => t + p.amount, 0), 0);
   const advances = await advancesReceived(db, orgId, { clientId });
+  const advPaid = (d: (typeof dues)[number]) => r2(d.payments.filter((p) => p.fromAdvance).reduce((t, p) => t + p.amount, 0));
   return {
     client: { id: c.id, name: c.name, phone: c.phone, groupId: c.groupId, isReseller: c.isReseller, creditDays: c.creditDays },
     // bills made in the app; an old balance was never billed here
@@ -223,7 +228,11 @@ export async function customerStatement(orgId: number, clientId: number): Promis
     // owed, less what they paid ahead (one of the two is always zero: an advance pays open bills at once)
     balance: r2(open.reduce((s, d) => s + d.balance, 0) - advance),
     advance,
-    open: open.map((d) => ({ dueId: d.id, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), billDate: d.billDate, dueDate: d.dueDate, amount: d.amount, paid: d.paid, balance: d.balance, promisedOn: d.promisedOn, description: d.description })),
+    open: open.map((d) => ({ dueId: d.id, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), billDate: d.billDate, dueDate: d.dueDate, amount: d.amount, paid: d.paid, fromAdvance: advPaid(d), balance: d.balance, promisedOn: d.promisedOn, description: d.description })),
+    // old balances their advance paid in full: still undoable if typed by mistake (the advance comes back)
+    oldPaidAhead: dues
+      .filter((d) => isOldBalance(d) && d.status === "settled" && d.paid > 0 && advPaid(d) === d.paid)
+      .map((d) => ({ dueId: d.id, billNo: d.docNo, old: true, billDate: d.billDate, dueDate: d.dueDate, amount: d.amount, paid: d.paid, fromAdvance: d.paid, balance: 0, promisedOn: null, description: d.description })),
     // money that came in: payments for bills, and advances (a bill paid from an advance is not new money)
     payments: [
       ...dues.flatMap((d) => d.payments.filter((p) => !p.fromAdvance).map((p) => ({ paidOn: p.paidOn, amount: p.amount, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), voucherNo: p.voucherNo, advance: null }))),

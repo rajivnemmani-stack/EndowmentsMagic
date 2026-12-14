@@ -197,6 +197,15 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
                 ))}
               </ul>
             )}
+            {st.oldPaidAhead.length > 0 && (
+              <ul className="mt-2 divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200" data-testid="customer-old-paid-ahead">
+                {st.oldPaidAhead.map((o) => (
+                  <li key={o.dueId}>
+                    <OldBalanceRow o={o} canUndo={can("accounts.post")} onUndone={async (text) => { setNote({ ok: true, text }); await reload(); nav.refresh(); }} onFail={setNote} />
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           {st.payments.length > 0 && (
@@ -254,7 +263,7 @@ function OldBalanceRow({ o, canUndo, onUndone, onFail }: { o: CustomerStatementD
   const [busy, setBusy] = useState(false);
   const extra = o.description.startsWith("Old balance: ") ? o.description.slice("Old balance: ".length) : null;
   async function undo() {
-    if (!window.confirm(tr("Remove this old balance of {amount}? Use this only if it was entered by mistake.", { amount: rs(o.amount) }))) return;
+    if (!window.confirm(o.fromAdvance > 0 ? tr("Remove this old balance of {amount}? Use this only if it was entered by mistake. The {paid} their advance paid goes back to the advance.", { amount: rs(o.amount), paid: rs(o.fromAdvance) }) : tr("Remove this old balance of {amount}? Use this only if it was entered by mistake.", { amount: rs(o.amount) }))) return;
     setBusy(true);
     try {
       await send(`/api/payments/${o.dueId}/cancel`, "POST", { reason: "Entered by mistake" }, `Remove old balance ${o.billNo}`);
@@ -270,13 +279,14 @@ function OldBalanceRow({ o, canUndo, onUndone, onFail }: { o: CustomerStatementD
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium">{tr("Old balance")} · {formatDayShort(o.billDate, locale)}</span>
         <span className="block truncate text-xs text-neutral-500">
-          {o.paid > 0 ? tr("{amount} of {total} paid", { amount: rs(o.paid), total: rs(o.amount) }) : tr("from before the app")}
+          {o.paid > 0 && o.paid === o.fromAdvance ? tr("{amount} of {total} paid from their advance", { amount: rs(o.paid), total: rs(o.amount) }) : o.paid > 0 ? tr("{amount} of {total} paid", { amount: rs(o.paid), total: rs(o.amount) }) : tr("from before the app")}
           {extra && <> · {extra}</>}
         </span>
       </span>
       <span className="shrink-0 text-right">
         <span className="block font-semibold tabular-nums">{rs(o.balance)}</span>
-        {canUndo && o.paid === 0 && (
+        {/* only what their advance paid is on it: undoing gives the advance back */}
+        {canUndo && o.paid === o.fromAdvance && (
           <button type="button" disabled={busy} onClick={() => void undo()} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="old-undo">{tr("Undo")}</button>
         )}
       </span>

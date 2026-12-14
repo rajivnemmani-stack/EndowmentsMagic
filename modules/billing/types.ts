@@ -37,6 +37,22 @@ export interface BillDTO {
   lines: BillLineDTO[];
 }
 
+export interface OpenDue {
+  dueId: number;
+  billNo: string;
+  /** what they owed before the app, not a bill */
+  old: boolean;
+  billDate: string;
+  dueDate: string;
+  amount: number;
+  paid: number;
+  /** the part of paid that came out of their advance */
+  fromAdvance: number;
+  balance: number;
+  promisedOn: string | null;
+  description: string;
+}
+
 export interface CustomerStatementDTO {
   client: { id: number; name: string; phone: string | null; groupId: number | null; isReseller: boolean; creditDays: number };
   billed: number;
@@ -46,7 +62,9 @@ export interface CustomerStatementDTO {
   /** what is left of the money they paid ahead, for their next bills */
   advance: number;
   /** oldest first */
-  open: { dueId: number; billNo: string; /** what they owed before the app, not a bill */ old: boolean; billDate: string; dueDate: string; amount: number; paid: number; balance: number; promisedOn: string | null; description: string }[];
+  open: OpenDue[];
+  /** old balances their advance paid in full (so they can still be undone) */
+  oldPaidAhead: OpenDue[];
   payments: { paidOn: string; amount: number; billNo: string; old: boolean; voucherNo: string; /** money kept as their advance (billNo is its ADV- number); undoable while no bill used it */ advance: { id: number; undoable: boolean } | null }[];
 }
 

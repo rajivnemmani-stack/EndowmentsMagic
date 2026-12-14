@@ -265,6 +265,36 @@ test("money from a customer who owes nothing is kept as their advance", async ({
   expect((await refused.json()).message).toBe("A bill has already used part of this advance. Cancel that bill first.");
 });
 
+test("an old balance typed by mistake while they have an advance can still be undone, and the advance comes back", async ({ page }) => {
+  const s = await newShop(page);
+  const sheet = page.getByTestId("customer-sheet");
+  const cash = (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id;
+  expect((await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 2000, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null } })).ok()).toBeTruthy();
+  const old = (amount: number) => s.r.post(`/api/bills/customers/${s.customerId}/old-balance`, { data: { amount, asOn: addDays(todayIST(), -10), note: null } });
+
+  // ₹1,000: the advance pays all of it, so it leaves the unpaid list, but it is still there to undo
+  expect((await old(1000)).ok()).toBeTruthy();
+  expect(await statement(s)).toMatchObject({ advance: 1000 });
+  await page.goto(`/bills?tab=customers&customer=${s.customerId}`);
+  const paidAhead = sheet.getByTestId("customer-old-paid-ahead");
+  await expect(paidAhead).toContainText("₹1,000 of ₹1,000 paid from their advance");
+  page.once("dialog", (d) => void d.accept());
+  await paidAhead.getByTestId("old-undo").click();
+  await expect(sheet.getByRole("status")).toContainText("Old balance of ₹1,000 removed.");
+  expect(await statement(s)).toMatchObject({ advance: 2000, balance: -2000 });
+
+  // ₹10,000 (meant ₹1,000): the advance pays ₹2,000 of it; undo still offered, the ₹2,000 comes back
+  expect((await old(10000)).ok()).toBeTruthy();
+  expect(await statement(s)).toMatchObject({ advance: 0, balance: 8000 });
+  await page.reload();
+  const row = sheet.getByTestId("customer-open").getByTestId("open-old");
+  await expect(row).toContainText("₹2,000 of ₹10,000 paid from their advance");
+  page.once("dialog", (d) => void d.accept());
+  await row.getByTestId("old-undo").click();
+  await expect(sheet.getByRole("status")).toContainText("Old balance of ₹10,000 removed.");
+  expect(await statement(s)).toMatchObject({ advance: 2000, balance: -2000 });
+});
+
 test("a back-dated bill saved past the stock is filled at once by stock already entered later", async ({ page }) => {
   const s = await newShop(page);
   // the 10 came in 5 days ago; a bill from a week ago for 3 is short on its day
@@ -347,6 +377,9 @@ test("staff: damaged stock waits for the owner's OK on Home; the owner's own goe
   await asked.getByTestId("asked-ok").click();
   await expect(asked).toHaveCount(0);
   expect(await onHand(s)).toBe(8);
+  // the stock entry says who asked
+  const moves = (await getJson(s.r, `/api/inventory/moves?itemId=${s.productId}`)).moves as { qty: number; note: string | null }[];
+  expect(moves.find((m) => m.qty === -2)?.note).toBe("dropped - asked by Ravi");
 
   // Ravi sees the answer in his bell; once seen, it clears
   await asStaff();

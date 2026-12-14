@@ -77,7 +77,7 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
       const r = await send<{ applied: { docNo: string; old: boolean; amount: number }[]; advance: { docNo: string; amount: number } | null }>(
         `/api/bills/customers/${client.id}/receive`,
         "POST",
-        { amount: amt, paidOn: f.paidOn, cashAccountId: Number(f.cashAccountId), instrumentRef: f.ref.trim() || null, dueIds: choose ? order.map((o) => o.dueId) : null, owedWas: choose ? null : Math.round(limit * 100) / 100 },
+        { amount: amt, paidOn: f.paidOn, cashAccountId: Number(f.cashAccountId), instrumentRef: f.ref.trim() || null, dueIds: choose ? order.map((o) => o.dueId) : null, balanceWas: choose ? null : st.balance },
         `Money from ${client.name}`,
       );
       const applied = r?.applied ?? [];

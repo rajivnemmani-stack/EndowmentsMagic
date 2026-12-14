@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { APIRequestContext, APIResponse, Page } from "@playwright/test";
+
+/**
+ * The app's status line (saved, taken out of stock...). Next's own dev badge is also role=status
+ * ("Compiling...") while a page compiles, so a page-wide search must leave it out.
+ */
+export const appStatus = (page: Page) => page.locator('[role="status"]:not([data-indicator-status])');
 import { addDays, todayIST } from "@/modules/platform/dates";
 
 /** A fresh month per test run so leftover data never interferes. */

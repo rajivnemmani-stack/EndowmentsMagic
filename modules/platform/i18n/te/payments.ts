@@ -186,7 +186,7 @@ export const payments: Dictionary = {
   "Received against {no}: {what}": "{no} కింద వచ్చింది: {what}",
   "Received against {no} (bill {bill}): {what}": "{no} (బిల్లు {bill}) కింద వచ్చింది: {what}",
   "{no} cancelled: {reason}": "{no} రద్దయింది: {reason}",
-  "What they owe changed just now: it is ₹{now}, not ₹{was}. Was this money already entered? Check and enter it again.": "వారి బాకీ ఇప్పుడే మారింది: ఇప్పుడు ₹{now}, ₹{was} కాదు. ఈ డబ్బు ఇప్పటికే నమోదు చేశారా? చూసి మళ్ళీ నమోదు చేయండి.",
+  "Their balance changed just now: it is ₹{now}, not ₹{was}. Was this money already entered? Check and enter it again.": "వారి బాకీ ఇప్పుడే మారింది: ఇప్పుడు ₹{now}, ₹{was} కాదు. ఈ డబ్బు ఇప్పటికే నమోదు చేశారా? చూసి మళ్ళీ నమోదు చేయండి.",
   "The customer owes only ₹{amount} on those bills": "ఆ బిల్లులపై కస్టమర్ బాకీ ₹{amount} మాత్రమే",
   "The customer owes only ₹{amount}": "కస్టమర్ బాకీ ₹{amount} మాత్రమే",
 };

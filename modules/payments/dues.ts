@@ -7,7 +7,7 @@ import { addDays, r2 } from "@/modules/platform/client";
 import { clientsById, partyFact, partyFacts, type PartyKind } from "@/modules/parties";
 import { accountFacts, post, reverse, voucherNumbers } from "@/modules/finance";
 import { creditScore, type CreditScore } from "./credit";
-import { applyAdvances, lockCustomer, releaseAdvances, takeAdvance } from "./advances";
+import { advancesLeft, applyAdvances, lockCustomer, releaseAdvances, takeAdvance } from "./advances";
 import { duePayments, duePromises, dues } from "./schema";
 import type { DueDTO, DueDirection, DueStatus } from "./types";
 
@@ -228,9 +228,10 @@ export const CustomerPaymentInput = z.object({
   instrumentRef: optionalText(60),
   /** the bills this pays, in this order; none = oldest bill first */
   dueIds: z.array(z.number().int().positive()).max(200).nullish(),
-  /** what the screen (or WhatsApp draft) showed they owe: if that changed and the money would now be
-   *  an advance, it was probably recorded already elsewhere, so it is refused instead of counted twice */
-  owedWas: z.number().min(0).nullish(),
+  /** the balance the screen (or WhatsApp draft) showed: what they owe less what they paid ahead
+   *  (below zero when ahead). If it changed and the money would now be (more) advance, it was probably
+   *  entered already elsewhere, so it is refused instead of counted twice. */
+  balanceWas: z.number().nullish(),
 });
 
 export type CustomerPaymentResult = { applied: { dueId: number; docNo: string; old: boolean; amount: number }[]; advance: { docNo: string; amount: number } | null };
@@ -256,9 +257,12 @@ export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<type
   const owed = r2(order.reduce((s, d) => s + Number(d!.amount) - Number(d!.paid), 0));
   if (input.dueIds?.length && input.amount > owed + 0.001) throw new ApiError(422, "too_much", `The customer owes only ₹${owed} on those bills`);
   // without what the screen showed (an older app, another caller), more than they owe is refused as before
-  if (input.owedWas == null && input.amount > owed + 0.001) throw new ApiError(422, "too_much", `The customer owes only ₹${owed}`);
-  if (input.owedWas != null && !input.dueIds?.length && input.amount > owed + 0.001 && Math.abs(owed - input.owedWas) > 0.001)
-    throw new ApiError(409, "owed_changed", `What they owe changed just now: it is ₹${owed}, not ₹${r2(input.owedWas)}. Was this money already entered? Check and enter it again.`);
+  if (input.balanceWas == null && input.amount > owed + 0.001) throw new ApiError(422, "too_much", `The customer owes only ₹${owed}`);
+  if (input.balanceWas != null && !input.dueIds?.length && input.amount > owed + 0.001) {
+    const balance = r2(owed - ((await advancesLeft(tx, me.orgId, [input.clientId])).get(input.clientId) ?? 0));
+    if (Math.abs(balance - input.balanceWas) > 0.001)
+      throw new ApiError(409, "owed_changed", `Their balance changed just now: it is ₹${balance}, not ₹${r2(input.balanceWas)}. Was this money already entered? Check and enter it again.`);
+  }
   let left = r2(input.amount);
   const applied: { dueId: number; docNo: string; old: boolean; amount: number }[] = [];
   for (const d of order) {
@@ -331,6 +335,8 @@ export async function cancelDue(tx: Tx, me: Actor, dueId: number, reason: string
   // landed while we waited must be seen by the check below
   const first = await loadDue(tx, me.orgId, dueId);
   if (first.clientId) await lockCustomer(tx, me.orgId, first.clientId);
+  // and the due itself: money received for this one bill locks only the due
+  await tx.execute(sql`select 1 from ${dues} where ${dues.id} = ${dueId} for update`);
   const d = await loadDue(tx, me.orgId, dueId);
   if (d.status === "cancelled") return;
   // the bill made the entry and took the stock out, so only cancelling the bill undoes all of it

@@ -584,8 +584,8 @@ const stockDamaged = defineAction({
     const it = (await itemsForAdmin(me)).items.find((i) => i.id === p.itemId) ?? notFound("Product");
     const qty = `${p.qty} ${it.unit}`;
     // nothing is "before": stock moves all day, and the entry is new
-    // the same ask twice (a second tap) waits once
-    return { title: `Damaged / given free: ${qty} ${it.name}`, ref: `damaged:${p.itemId}:${p.date}:${p.qty}:${p.byUser}`, before: null, after: { Product: it.name, Quantity: p.qty, Unit: it.unit, Date: p.date, Reason: p.note ?? null, "Asked by": p.by } };
+    // a double tap is caught by its request key; two real reports of the same amount both wait
+    return { title: `Damaged / given free: ${qty} ${it.name}`, ref: null, before: null, after: { Product: it.name, Quantity: p.qty, Unit: it.unit, Date: p.date, Reason: p.note ?? null, "Asked by": p.by } };
   },
   apply: async (me, p) =>
     (await getDb()).transaction((tx) => issue(tx, me, { itemId: p.itemId, qty: p.qty, date: p.date, note: [p.note, p.byUser !== me.username ? `asked by ${p.by}` : null].filter(Boolean).join(" - ") || null })),

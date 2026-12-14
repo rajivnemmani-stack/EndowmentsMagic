@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { addDays, todayIST } from "@/modules/platform/dates";
-import { addStaff, getJson, newShop, type Shop, switchTo } from "@/tests/e2e/helpers";
+import { appStatus, addStaff, getJson, newShop, type Shop, switchTo } from "@/tests/e2e/helpers";
 
 /**
  * What the trader decided, each on a brand-new shop:
@@ -244,6 +244,11 @@ test("money from a customer who owes nothing is kept as their advance", async ({
   await rm.getByTestId("receive-save").click();
   await expect(rm.getByRole("status")).toContainText(`Received ₹500 from ${s.customer}. ₹500 kept as their advance`);
   expect(await statement(s)).toMatchObject({ balance: -500, advance: 500, received: 500 });
+  // the same ₹500 entered again from a screen that still showed "owes nothing": refused, not a second advance
+  const setupCash = (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id;
+  const twice = await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 500, paidOn: todayIST(), cashAccountId: setupCash, instrumentRef: null, dueIds: null, balanceWas: 0 } });
+  expect(twice.status()).toBe(409);
+  expect(await statement(s)).toMatchObject({ advance: 500, received: 500 });
 
   // it was typed by mistake: undone, as if it never came
   await page.goto(`/bills?tab=customers&customer=${s.customerId}`);
@@ -259,7 +264,7 @@ test("money from a customer who owes nothing is kept as their advance", async ({
   const blind = await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 100, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null } });
   expect(blind.status()).toBe(422);
   // once a bill has used an advance, it can't be undone (the bill would have to go first)
-  expect((await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 100, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, owedWas: 0 } })).ok()).toBeTruthy();
+  expect((await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 100, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, balanceWas: 0 } })).ok()).toBeTruthy();
   await billApi(s, 2);
   const st = (await getJson(s.r, `/api/bills/customers/${s.customerId}`)).statement as { payments: { advance: { id: number; undoable: boolean } | null }[] };
   const adv = st.payments.find((p) => p.advance)!.advance!;
@@ -273,7 +278,7 @@ test("an old balance typed by mistake while they have an advance can still be un
   const s = await newShop(page);
   const sheet = page.getByTestId("customer-sheet");
   const cash = (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id;
-  expect((await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 2000, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, owedWas: 0 } })).ok()).toBeTruthy();
+  expect((await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 2000, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, balanceWas: 0 } })).ok()).toBeTruthy();
   const old = (amount: number) => s.r.post(`/api/bills/customers/${s.customerId}/old-balance`, { data: { amount, asOn: addDays(todayIST(), -10), note: null } });
 
   // ₹1,000: the advance pays all of it, so it leaves the unpaid list, but it is still there to undo
@@ -317,7 +322,7 @@ test("opening stock typed wrong after a short sale can still be undone; money ca
 
   // money from a customer dated next week is refused, even when it would all be an advance
   const s2 = await newShop(page);
-  const ahead = await s2.r.post(`/api/bills/customers/${s2.customerId}/receive`, { data: { amount: 500, paidOn: addDays(todayIST(), 7), cashAccountId: (await getJson(s2.r, "/api/bills/setup")).cashAccounts[0].id, instrumentRef: null, dueIds: null, owedWas: 0 } });
+  const ahead = await s2.r.post(`/api/bills/customers/${s2.customerId}/receive`, { data: { amount: 500, paidOn: addDays(todayIST(), 7), cashAccountId: (await getJson(s2.r, "/api/bills/setup")).cashAccounts[0].id, instrumentRef: null, dueIds: null, balanceWas: 0 } });
   expect(ahead.status()).toBe(422);
   expect(await statement(s2)).toMatchObject({ advance: 0, received: 0 });
 });
@@ -352,7 +357,7 @@ test("receiving money: 'I'll choose' with nothing ticked says to tick; no advanc
   const off = await s.r.put(`/api/clients/${s.customerId}`, { data: { name: s.customer, creditDays: 30, active: false } });
   expect(off.ok(), await off.text()).toBeTruthy();
   const cash = (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id;
-  const res = await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 500, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, owedWas: 60 } });
+  const res = await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 500, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, balanceWas: 60 } });
   expect(res.status()).toBe(422);
   expect((await res.json()).message).toBe(`${s.customer} is not active`);
 });
@@ -415,13 +420,18 @@ test("staff: damaged stock waits for the owner's OK on Home; the owner's own goe
 
   await staffDamaged("2");
   await shot(page, "staff-damaged-sent");
-  // the same ask again (a second tap) waits only once
-  const again = await s.r.post("/api/inventory/issue", { data: { itemId: s.productId, qty: 2, date: todayIST(), note: "dropped" } });
-  expect(again.status()).toBe(409);
-  expect((await again.json()).message).toBe("This is already waiting for the owner's OK.");
+  // a double tap (same request key) sends it once
+  const key = `dbl-${s.tag}`;
+  const tap = () => s.r.post("/api/inventory/issue", { data: { itemId: s.productId, qty: 1, date: todayIST(), note: "double tap" }, headers: { "Idempotency-Key": key } });
+  expect((await tap()).status()).toBe(202);
+  expect((await tap()).status()).toBe(202);
+  const waiting = (await getJson(s.r, "/api/approvals?box=mine")).requests as { id: number; title: string }[];
+  const doubles = waiting.filter((r) => r.title.startsWith("Damaged / given free: 1 pcs"));
+  expect(doubles).toHaveLength(1);
+  expect((await s.r.post(`/api/approvals/${doubles[0].id}/withdraw`, { data: {} })).ok()).toBeTruthy();
   expect(await onHand(s)).toBe(10);
   // staff can't OK their own
-  const mine = (await getJson(s.r, "/api/approvals?box=mine")).requests as { id: number }[];
+  const mine = ((await getJson(s.r, "/api/approvals?box=mine")).requests as { id: number; status: string }[]).filter((r) => r.status === "pending");
   expect(mine).toHaveLength(1);
   expect((await s.r.post(`/api/approvals/${mine[0].id}/decide`, { data: { approve: true, note: null } })).status()).toBe(403);
   expect(await onHand(s)).toBe(10);
@@ -475,7 +485,7 @@ test("staff: damaged stock waits for the owner's OK on Home; the owner's own goe
   await f.getByTestId("issue-item").selectOption({ label: `${s.product} (pcs)` });
   await f.locator('input[name="qty"]').fill("1");
   await f.getByRole("button", { name: "Take out of stock" }).click();
-  await expect(page.getByRole("status")).toHaveText(`✓ 1 pcs ${s.product} taken out of stock.`);
+  await expect(appStatus(page)).toHaveText(`✓ 1 pcs ${s.product} taken out of stock.`);
   expect(await onHand(s)).toBe(7);
 
   // Ravi asks for 7, but 5 are sold before the owner says OK: he is told why nothing changed
@@ -544,10 +554,10 @@ test("on WhatsApp: a bill for more than the stock goes through with a note; mone
   expect(await statement(s)).toMatchObject({ balance: 160 });
   expect(await say(`${s.customer} paid 160`)).toContain("Reply YES");
   const cash = (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id;
-  const inApp = await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 160, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, owedWas: 160 } });
+  const inApp = await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 160, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, balanceWas: 160 } });
   expect(inApp.ok(), await inApp.text()).toBeTruthy();
   const before = await statement(s);
-  expect(await say("YES")).toContain("What they owe changed just now");
+  expect(await say("YES")).toContain("Their balance changed just now");
   expect(await statement(s)).toEqual(before);
 });
 

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { addDays, todayIST } from "@/modules/platform/dates";
-import { actAs, getJson } from "@/tests/e2e/helpers";
+import { appStatus, actAs, getJson } from "@/tests/e2e/helpers";
 
 /**
  * His real story, in order, on a brand-new shop, through the screens: the 20 cases the owner
@@ -354,7 +354,7 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
     await f.getByPlaceholder("What happened, e.g. broken, given free (optional)").fill("broken bottles");
     await shot(page, "damaged");
     await f.getByRole("button", { name: "Take out of stock" }).click();
-    await expect(page.getByRole("status")).toHaveText(`✓ 3 pcs ${ROSE} taken out of stock.`);
+    await expect(appStatus(page)).toHaveText(`✓ 3 pcs ${ROSE} taken out of stock.`);
     expect(await onHand(ROSE)).toBe(stock0 - 3);
     const rows: { line: string; amount: number }[] = (await getJson(r, `/api/reports/trade-profit?kind=month&period=${month}`)).rows;
     const after = await profit();

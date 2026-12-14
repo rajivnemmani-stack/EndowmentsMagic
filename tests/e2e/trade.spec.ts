@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { addDays, todayIST } from "@/modules/platform/dates";
-import { actAs, addProduct, addStaff, getJson, newShop, switchTo } from "@/tests/e2e/helpers";
+import { appStatus, actAs, addProduct, addStaff, getJson, newShop, switchTo } from "@/tests/e2e/helpers";
 
 /**
  * The trader's day on the phone-first bills screen (demo business "Sri Pooja Traders", user trader).
@@ -513,7 +513,7 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await size(1).locator('input[name="price"]').fill("84");
   await size(1).locator('input[name="cost"]').fill("60");
   await form.getByTestId("item-save").click();
-  await expect(page.getByRole("status")).toHaveText(`Saved ${base}.×`);
+  await expect(appStatus(page)).toHaveText(`Saved ${base}.×`);
   // one row, its sizes smallest first, with their prices
   const row = page.getByTestId(`product-row-${base}`);
   await expect(row).toHaveCount(1);
@@ -564,7 +564,7 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await page.getByTestId("size-tidy-open").click();
   await expect(page.getByTestId("size-tidy-list")).toContainText(`${kumkum} 50 gms→${kumkum}50 g`);
   await page.getByTestId("size-tidy-go").click();
-  await expect(page.getByRole("status")).toContainText(/now (a size|sizes)/);
+  await expect(appStatus(page)).toContainText(/now (a size|sizes)/);
   await expect(page.getByTestId(`product-row-${kumkum}`).getByTestId("product-sizes")).toContainText("50 g");
   await expect(page.getByTestId("size-tidy")).toHaveCount(0);
 
@@ -586,7 +586,7 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await page.reload();
   await page.getByTestId("size-tidy-open").click();
   await page.getByTestId("size-tidy-go").click();
-  await expect(page.getByRole("status")).toContainText(`Left as they were, as that size is already there: Ne er${tag} 500 ml`);
+  await expect(appStatus(page)).toContainText(`Left as they were, as that size is already there: Ne er${tag} 500 ml`);
   await expect(page.getByTestId(`product-row-${neer}`).getByTestId("product-sizes")).toHaveText(/^\s*500 ml · pcs\s*$/);
   // the one left over is retired, so the offer goes away
   await page.getByTestId(`product-row-Ne er${tag} 500 ml`).click();

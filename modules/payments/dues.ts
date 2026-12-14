@@ -76,6 +76,8 @@ export async function createDue(tx: Tx, me: Actor, input: z.infer<typeof DueInpu
   assertNotFuture(input.billDate);
   const p = await party(tx, me.orgId, input.direction, input.partyId);
   if (!p.active) throw new ApiError(422, "inactive_party", `${p.name} is not active`);
+  // customer first, before any row that points at them (else two at once can deadlock)
+  if (input.direction === "receive") await lockCustomer(tx, me.orgId, p.id);
   const docNo = await nextDocNo(tx, me.orgId, PREFIX[input.direction], input.billDate);
   let voucherId: number | null = null;
   if (input.accountId) {
@@ -162,6 +164,7 @@ export async function recordOldBalance(tx: Tx, me: Actor, clientId: number, inpu
   assertNotFuture(input.asOn);
   const p = await party(tx, me.orgId, "receive", clientId);
   if (!p.active) throw new ApiError(422, "inactive_party", `${p.name} is not active`);
+  await lockCustomer(tx, me.orgId, clientId);
   const creditDays = (await clientsById(tx, me.orgId, [clientId])).get(clientId)?.creditDays ?? 0;
   const amt = r2(input.amount);
   const docNo = await nextDocNo(tx, me.orgId, "OB", input.asOn);
@@ -225,6 +228,9 @@ export const CustomerPaymentInput = z.object({
   instrumentRef: optionalText(60),
   /** the bills this pays, in this order; none = oldest bill first */
   dueIds: z.array(z.number().int().positive()).max(200).nullish(),
+  /** what the screen (or WhatsApp draft) showed they owe: if that changed and the money would now be
+   *  an advance, it was probably recorded already elsewhere, so it is refused instead of counted twice */
+  owedWas: z.number().min(0).nullish(),
 });
 
 export type CustomerPaymentResult = { applied: { dueId: number; docNo: string; old: boolean; amount: number }[]; advance: { docNo: string; amount: number } | null };
@@ -249,6 +255,8 @@ export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<type
   if (order.some((d) => d === null)) throw new ApiError(422, "bad_due", "One of the bills is not open for this customer");
   const owed = r2(order.reduce((s, d) => s + Number(d!.amount) - Number(d!.paid), 0));
   if (input.dueIds?.length && input.amount > owed + 0.001) throw new ApiError(422, "too_much", `The customer owes only ₹${owed} on those bills`);
+  if (input.owedWas != null && !input.dueIds?.length && input.amount > owed + 0.001 && Math.abs(owed - input.owedWas) > 0.001)
+    throw new ApiError(409, "owed_changed", `What they owe changed just now: it is ₹${owed}, not ₹${r2(input.owedWas)}. Was this money already entered? Check and enter it again.`);
   let left = r2(input.amount);
   const applied: { dueId: number; docNo: string; old: boolean; amount: number }[] = [];
   for (const d of order) {
@@ -317,9 +325,12 @@ export async function markReminded(db: Executor, orgId: number, dueIds: number[]
 
 /** Cancel a due recorded by mistake: its entry is reversed. Not once anything was paid against it. */
 export async function cancelDue(tx: Tx, me: Actor, dueId: number, reason: string, opts: { byBill?: boolean } = {}): Promise<void> {
+  // the customer first (as every money path does), then read the due fresh: a payment that
+  // landed while we waited must be seen by the check below
+  const first = await loadDue(tx, me.orgId, dueId);
+  if (first.clientId) await lockCustomer(tx, me.orgId, first.clientId);
   const d = await loadDue(tx, me.orgId, dueId);
   if (d.status === "cancelled") return;
-  if (d.clientId) await lockCustomer(tx, me.orgId, d.clientId);
   // the bill made the entry and took the stock out, so only cancelling the bill undoes all of it
   if (d.sourceRef && !opts.byBill) throw new ApiError(409, "from_bill", `This is bill ${d.sourceRef}. Cancel the bill instead.`);
   // what an advance paid goes back to the advance; money paid against it still blocks the cancel

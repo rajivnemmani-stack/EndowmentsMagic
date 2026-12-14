@@ -480,6 +480,18 @@ test("on WhatsApp: a bill for more than the stock goes through with a note; mone
   expect(toThem.body).toContain("Paid from your advance 60 rs");
   expect(toThem.body).toContain("Advance left for your next bill 40 rs");
   expect(toThem.body).not.toContain("Please make payment");
+
+  // the same money entered twice: he drafts "paid" on WhatsApp, staff enter it in the app first;
+  // his YES is refused instead of turning it into a second, made-up advance
+  await billApi(s, 10, true); // ₹300: their ₹140 advance pays part, ₹160 owed
+  expect(await statement(s)).toMatchObject({ balance: 160 });
+  expect(await say(`${s.customer} paid 160`)).toContain("Reply YES");
+  const cash = (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id;
+  const inApp = await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 160, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, owedWas: 160 } });
+  expect(inApp.ok(), await inApp.text()).toBeTruthy();
+  const before = await statement(s);
+  expect(await say("YES")).toContain("What they owe changed just now");
+  expect(await statement(s)).toEqual(before);
 });
 
 test("on a phone: the stock warning, the advance note and the owner's OK box fit the screen", async ({ page }) => {

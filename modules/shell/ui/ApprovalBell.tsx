@@ -21,7 +21,8 @@ export function ApprovalBell() {
   const close = useCallback(() => setOpen(false), []);
   useDismiss(ref, open, close);
   if (!me) return null;
-  const decider = can("approvals.decide") || (trade && can("users.manage"));
+  // as the server decides: a shop's owner only when it has no approvals module
+  const decider = can("approvals.decide") || (trade && !me.tenant.modules.includes("approvals") && can("users.manage"));
   const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
   const toggle = () => {
     // in a shop, staff read the owner's answers right here: opening the bell is seeing them

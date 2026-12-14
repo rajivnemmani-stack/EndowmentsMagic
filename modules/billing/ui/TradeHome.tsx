@@ -172,7 +172,7 @@ interface Asked {
 
 /** What the staff asked for and waits for the owner's OK (e.g. stock marked damaged). */
 function WaitingForOk({ onDecided }: { onDecided: () => void }) {
-  const { tr, locale } = useI18n();
+  const { tr, locale, unitLabel } = useI18n();
   const { data, reload } = useJson<{ requests: Asked[] }>("/api/approvals?box=todo");
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -219,7 +219,7 @@ function WaitingForOk({ onDecided }: { onDecided: () => void }) {
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">
                   {product !== null
-                    ? tr("{name} marked {qty} {product} as damaged / given free", { name: a.requestedByName, qty: String(field(a, "Quantity") ?? ""), product: String(product) })
+                    ? tr("{name} marked {qty} {product} as damaged / given free", { name: a.requestedByName, qty: `${field(a, "Quantity") ?? ""} ${unitLabel(String(field(a, "Unit") ?? ""))}`.trim(), product: String(product) })
                     : tr(a.title)}
                 </span>
                 <span className="block text-xs text-neutral-600">

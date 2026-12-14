@@ -295,6 +295,29 @@ test("an old balance typed by mistake while they have an advance can still be un
   expect(await statement(s)).toMatchObject({ advance: 2000, balance: -2000 });
 });
 
+test("opening stock typed wrong after a short sale can still be undone; money can't be dated ahead", async ({ page }) => {
+  const s = await newShop(page);
+  // 15 sold with 10 in stock, then opening stock typed as 1000 (meant 100): it fills the 5 at once
+  await billApi(s, 15, true);
+  const opened = await s.r.post("/api/inventory/opening", { data: { date: addDays(todayIST(), -3), lines: [{ itemId: s.productId, qty: 1000, unitCost: 20 }] } });
+  expect(opened.ok(), await opened.text()).toBeTruthy();
+  expect(await onHand(s)).toBe(995);
+  const { docNo } = (await opened.json()) as { docNo: string };
+  const list = (await getJson(s.r, "/api/inventory/opening")).entries as { docNo: string; canUndo: boolean }[];
+  expect(list.find((o) => o.docNo === docNo)?.canUndo).toBe(true);
+  const undone = await s.r.post(`/api/inventory/opening/${docNo}/undo`, { data: {} });
+  expect(undone.ok(), await undone.text()).toBeTruthy();
+  // back to 5 sold before they were entered, at the expected cost
+  expect(await onHand(s)).toBe(-5);
+  expect(await profit(s)).toEqual({ sales: 450, cost: -300 });
+
+  // money from a customer dated next week is refused, even when it would all be an advance
+  const s2 = await newShop(page);
+  const ahead = await s2.r.post(`/api/bills/customers/${s2.customerId}/receive`, { data: { amount: 500, paidOn: addDays(todayIST(), 7), cashAccountId: (await getJson(s2.r, "/api/bills/setup")).cashAccounts[0].id, instrumentRef: null, dueIds: null } });
+  expect(ahead.status()).toBe(422);
+  expect(await statement(s2)).toMatchObject({ advance: 0, received: 0 });
+});
+
 test("a back-dated bill saved past the stock is filled at once by stock already entered later", async ({ page }) => {
   const s = await newShop(page);
   // the 10 came in 5 days ago; a bill from a week ago for 3 is short on its day
@@ -446,7 +469,10 @@ test("on WhatsApp: a bill for more than the stock goes through with a note; mone
   expect((await s.r.post("/api/clients", { data: { name: ganesh, creditDays: 30, phone, whatsappOptIn: true } })).ok()).toBeTruthy();
   await say(`${ganesh} paid 100`);
   await say("YES");
-  expect(await say(`bill ${ganesh}: 2 Kumkum ${s.tag}`)).toContain("Reply YES");
+  // what he confirms already shows the advance paying it
+  const draft = await say(`bill ${ganesh}: 2 Kumkum ${s.tag}`);
+  expect(draft).toContain("Paid from your advance 60 rs");
+  expect(draft).toContain("Reply YES");
   expect(await say("YES")).toContain("has ₹40.00 paid ahead");
   const outbox = (await getJson(s.r, "/api/messages")).outbox as { to: string; body: string }[];
   // stored as WhatsApp addresses them: digits only

@@ -236,6 +236,7 @@ export type CustomerPaymentResult = { applied: { dueId: number; docNo: string; o
  * advance, for their next bills.
  */
 export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<typeof CustomerPaymentInput>): Promise<CustomerPaymentResult> {
+  assertNotFuture(input.paidOn);
   await lockCustomer(tx, me.orgId, input.clientId);
   const open = await tx
     .select()

@@ -3,7 +3,7 @@ import { and, count, desc, eq, inArray, isNull, lt, ne, notInArray, or, sql } fr
 import type { z } from "zod";
 import { ApiError, getDb, replayable } from "@/modules/platform";
 import { organizations } from "@/modules/platform/schema";
-import { actorIn, type Actor } from "@/modules/identity";
+import { actorIn, businessKind, type Actor } from "@/modules/identity";
 import type { Permission } from "@/modules/identity/client";
 import { approvalEvents, approvalRequests } from "./schema";
 import type { ApprovalDTO, ApprovalOperation, ApprovalStatus, ApprovalSummaryDTO, PendingApproval, Snapshot, SnapshotRows } from "./types";
@@ -93,7 +93,7 @@ const approvalsOn = (me: Actor) => me.tenant.modules.includes("approvals");
  * business has no approvals module (its modules are the ones known here). Anywhere else, only the
  * final authority decides.
  */
-const ownerHere = (me: Actor, orgId: number) => orgId === me.orgId && !approvalsOn(me) && canIn(me, orgId, OWNER);
+const ownerHere = (me: Actor, orgId: number) => orgId === me.orgId && businessKind(me.tenant.modules) === "trade" && !approvalsOn(me) && canIn(me, orgId, OWNER);
 /** who decides: the final authority, or (a shop) its owner */
 const decidesIn = (me: Actor, orgId: number) => canIn(me, orgId, DECIDE) || ownerHere(me, orgId);
 const entitiesDeciding = (me: Actor) => me.entities.filter((e) => decidesIn(me, e.id)).map((e) => e.id);

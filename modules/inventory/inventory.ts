@@ -252,13 +252,16 @@ async function uncoverShort(tx: Tx, me: Actor, doc: string, date: string) {
   const shortLots = (await tx.select({ id: stockLots.id }).from(stockLots).where(and(eq(stockLots.orgId, me.orgId), eq(stockLots.lotNo, `SHORT-${doc}`.slice(0, 40))))).map((l) => l.id);
   for (const lotId of shortLots) {
     const docs = (await tx.selectDistinct({ doc: stockMoves.docNo }).from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), eq(stockMoves.lotId, lotId), like(stockMoves.docNo, `CV-${lotId}-%`)))).map((d) => d.doc);
-    for (const d of docs.filter((x) => !x.endsWith("-U") && !docs.includes(`${x}-U`))) {
-      const moves = await tx.select().from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), eq(stockMoves.docNo, d)));
-      const undo = `${d}-U`;
-      await insertMoves(tx, me, moves.map((m) => ({ lotId: m.lotId, itemId: m.itemId, type: "adjustment" as const, qty: -Number(m.qty), date, doc: undo, note: "Bill cancelled: back to the batch it came from" })));
-      await publishMaterialsOut(tx, me, undo, date, "sale");
-    }
+    for (const d of docs.filter((x) => !x.endsWith("-U") && !docs.includes(`${x}-U`))) await reverseCover(tx, me, d, date, "Bill cancelled: back to the batch it came from");
   }
+}
+
+/** Undo one fill (CV-...): the goods go back to the batch they came from, and its cost difference is reversed. */
+async function reverseCover(tx: Tx, me: Actor, doc: string, date: string, note: string) {
+  const moves = await tx.select().from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), eq(stockMoves.docNo, doc)));
+  const undo = `${doc}-U`;
+  await insertMoves(tx, me, moves.map((m) => ({ lotId: m.lotId, itemId: m.itemId, type: "adjustment" as const, qty: -Number(m.qty), date, doc: undo, note })));
+  await publishMaterialsOut(tx, me, undo, date, "sale");
 }
 
 /** Usable (unexpired) stock that could cover each line on a date — nothing is changed. */
@@ -285,7 +288,9 @@ export async function stockOut(
   await lockItems(tx, input.lines.map((l) => l.itemId));
   const plan = await allocate(tx, me.orgId, input.lines, input.date);
   const short = plan.filter((p) => p.available < p.wanted);
-  if (short.length && !input.allowShort) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "", input.date, me.permissions.has("purchases.receive"));
+  // in a shop, staff (who don't enter stock) are told to ask the owner
+  const canBuy = businessKind(me.tenant.modules) !== "trade" || me.permissions.has("purchases.receive");
+  if (short.length && !input.allowShort) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "", input.date, canBuy);
   await insertMoves(tx, me, plan.flatMap((p) => p.allocations.map((a) => ({ lotId: a.lotId, itemId: p.itemId, type: "issue" as const, qty: -a.qty, date: input.date, doc: input.doc, note: input.note }))));
   // sold more than the app knew of (a shop that doesn't always know its stock): the rest comes out
   // of a short batch at the expected cost, so profit stays right; stock shows below zero until what
@@ -387,7 +392,8 @@ export async function listOpeningStock(orgId: number): Promise<{ docNo: string; 
   // a lot is "used" once anything other than its opening entry (or the undo of it) moved it
   const used = new Set(
     lotIds.length
-      ? (await db.select({ lotId: stockMoves.lotId }).from(stockMoves).where(and(eq(stockMoves.orgId, orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} not like 'OPN-%'`))).map((r) => r.lotId)
+      ? // filling an earlier short sale (CV-...) doesn't count: undoing the opening stock unwinds it
+        (await db.select({ lotId: stockMoves.lotId }).from(stockMoves).where(and(eq(stockMoves.orgId, orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} not like 'OPN-%'`, sql`${stockMoves.docNo} not like 'CV-%'`))).map((r) => r.lotId)
       : [],
   );
   const nameOf = await itemNames(db, orgId, [...new Set(rows.map((r) => r.itemId))]);
@@ -417,12 +423,23 @@ export async function undoOpeningStock(tx: Tx, me: Actor, docNo: string): Promis
   const moves = await tx.select().from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), or(eq(stockMoves.docNo, docNo), like(stockMoves.docNo, `${docNo}-R%`))));
   if (!moves.some((m) => m.docNo === docNo)) throw new ApiError(404, "not_found", "Opening stock not found");
   if (moves.some((m) => m.docNo !== docNo)) throw new ApiError(409, "already_undone", "This opening stock was already undone");
-  await lockItems(tx, [...new Set(moves.map((m) => m.itemId))]);
+  const items = [...new Set(moves.map((m) => m.itemId))];
+  await lockItems(tx, items);
   const lotIds = moves.map((m) => m.lotId);
-  const [other] = await tx.select({ id: stockMoves.id }).from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} <> ${docNo}`)).limit(1);
+  const [other] = await tx
+    .select({ id: stockMoves.id })
+    .from(stockMoves)
+    .where(and(eq(stockMoves.orgId, me.orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} <> ${docNo}`, sql`${stockMoves.docNo} not like 'CV-%'`))
+    .limit(1);
   if (other) throw new ApiError(409, "used", "Some of this stock was already sold or moved, so it can't be undone. Correct the count on the Stock screen instead.");
+  // it filled sales made before it was entered: those go back to being short
+  const today = todayIST();
+  const fills = (await tx.selectDistinct({ doc: stockMoves.docNo }).from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), inArray(stockMoves.lotId, lotIds), like(stockMoves.docNo, "CV-%")))).map((d) => d.doc);
+  for (const d of fills.filter((x) => !x.endsWith("-U") && !fills.includes(`${x}-U`))) await reverseCover(tx, me, d, today, "Opening stock undone: sold before it was entered again");
   await insertMoves(tx, me, moves.map((m) => ({ lotId: m.lotId, itemId: m.itemId, type: "receipt" as const, qty: -Number(m.qty), date: m.moveDate, doc: `${docNo}-R1`, note: "Opening stock undone" })));
   await publish(tx, me, { type: "inventory.opening_stock_undone", ref: docNo });
+  // other stock there may fill them instead
+  await coverShort(tx, me, items, today);
 }
 
 /** Stock in from the Inventory screen (opening stock, quick receipt). */

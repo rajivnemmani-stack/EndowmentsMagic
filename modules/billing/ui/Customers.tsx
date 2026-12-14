@@ -236,7 +236,6 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
 
 }
 
-/** An old balance in the unpaid list: no bill to open; undo while nothing was paid against it. */
 /** Money kept as an advance by mistake (₹5,000 typed for ₹500): undone while no bill has used it. */
 function UndoAdvance({ id, amount, onUndone, onFail }: { id: number; amount: number; onUndone: (text: string) => Promise<void>; onFail: (n: Note) => void }) {
   const { tr } = useI18n();
@@ -257,6 +256,7 @@ function UndoAdvance({ id, amount, onUndone, onFail }: { id: number; amount: num
   return <button type="button" disabled={busy} onClick={() => void undo()} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="advance-undo">{tr("Undo")}</button>;
 }
 
+/** An old balance in the unpaid list: no bill to open; undo while only their advance paid it. */
 function OldBalanceRow({ o, canUndo, onUndone, onFail }: { o: CustomerStatementDTO["open"][number]; canUndo: boolean; onUndone: (text: string) => Promise<void>; onFail: (n: Note) => void }) {
   const { tr, locale } = useI18n();
   const fail = useFailure();

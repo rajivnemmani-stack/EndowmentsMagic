@@ -246,7 +246,10 @@ function BatchTable({ data, itemType, onOpen }: { data: Masters; itemType: ItemT
   );
 }
 
-const rs = (n: number) => `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const rs = (n: number) => {
+  const v = Math.round(n * 100) / 100;
+  return `${v < 0 ? "-" : ""}₹${Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+};
 
 /** A trader's stock: each product, how much he has, and what it cost him (owner only). */
 function PlainStockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]; data: Masters; itemType: ItemType; onOpen: (id: number) => void }) {

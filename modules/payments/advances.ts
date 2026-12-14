@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type { Actor } from "@/modules/identity";
-import { ApiError, type Executor, nextDocNo, type Tx } from "@/modules/platform";
+import { ApiError, assertNotFuture, type Executor, nextDocNo, type Tx } from "@/modules/platform";
 import { r2 } from "@/modules/platform/client";
 import { lockClient, partyFact } from "@/modules/parties";
 import { accountFacts, post, reverse } from "@/modules/finance";
@@ -33,6 +33,7 @@ export async function takeAdvance(
   me: Actor,
   input: { clientId: number; paidOn: string; amount: number; cashAccountId: number; instrumentRef: string | null },
 ): Promise<{ docNo: string; amount: number }> {
+  assertNotFuture(input.paidOn);
   const p = await partyFact(tx, me.orgId, "client", input.clientId);
   if (!p) throw new ApiError(422, "bad_party", "Client not found");
   const cash = (await accountFacts(tx, me.orgId, [input.cashAccountId])).get(input.cashAccountId);

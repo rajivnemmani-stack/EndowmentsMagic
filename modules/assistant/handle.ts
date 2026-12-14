@@ -12,7 +12,7 @@ import { findClientByPhone, listClients } from "@/modules/parties";
 import { creditScores, receiveFromCustomer, setPromise } from "@/modules/payments";
 import { ApiError, getDb, getOrg } from "@/modules/platform";
 import { organizations, tenants } from "@/modules/platform/schema";
-import { formatRupees, todayIST } from "@/modules/platform/client";
+import { formatRupees, q3, r2, todayIST } from "@/modules/platform/client";
 import { assistantDrafts } from "./schema";
 import { bestName, type ItemLine, parseCustomer, parseOwner } from "./parse";
 
@@ -242,12 +242,14 @@ async function ownerMessage(me: Actor, m: { inboxId: number; from: string; body:
         shown.push({ name: hit.item.name, qty: l.qty, unit: hit.item.unit, rate: rate ?? 0 });
       }
       if (problems.length) return (await say(`Can't make this bill:\n${problems.join("\n")}`), "bill problems");
-      const total = shown.reduce((s, x) => s + x.qty * x.rate, 0);
+      // worked out as the saved bill is (qty to 3 places, rate and total to 2)
+      const total = r2(shown.reduce((s, x) => s + q3(x.qty) * r2(x.rate), 0));
       const st = await customerStatement(me.orgId, who.id);
       // what he confirms is what is saved: money they paid ahead pays it first
-      // rounded as the saved bill is, so a match is a match
-      const fromAdvance = Math.round(Math.min(total, st.advance) * 100) / 100;
-      const preview = billMessage({ lines: shown, total, fromAdvance, advanceLeft: Math.round((st.advance - fromAdvance) * 100) / 100 }, st.open.map((o) => o.balance)).replace(/\n\n?(?:Please make payment|Nothing to pay\. Thank you!)$/, "");
+      // their advance pays any older open dues first, then this bill (as applyAdvances does)
+      const openBefore = st.open.reduce((s, o) => s + o.balance, 0);
+      const fromAdvance = r2(Math.min(total, Math.max(0, st.advance - openBefore)));
+      const preview = billMessage({ lines: shown, total, fromAdvance, advanceLeft: r2(Math.max(0, st.advance - openBefore - fromAdvance)) }, st.open.map((o) => o.balance)).replace(/\n\n?(?:Please make payment|Nothing to pay\. Thank you!)$/, "");
       const summary = `Bill to ${who.name}:\n${preview}\n\nReply YES to save${who.phone && who.whatsappOptIn ? " and send it to them" : ""}, NO to drop.`;
       await saveDraft(me, m, { kind: "bill", clientId: who.id, billDate: today, lines, fromAdvance }, summary);
       return "bill draft";

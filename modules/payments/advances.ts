@@ -100,7 +100,8 @@ export async function applyAdvances(tx: Tx, me: Actor, clientId: number): Promis
  */
 export async function releaseAdvances(tx: Tx, me: Actor, dueId: number): Promise<number> {
   // the due first, so two releases of it can't both give the same money back
-  await tx.select({ id: dues.id }).from(dues).where(and(eq(dues.id, dueId), eq(dues.orgId, me.orgId))).for("update");
+  const [d] = await tx.select().from(dues).where(and(eq(dues.id, dueId), eq(dues.orgId, me.orgId))).for("update");
+  if (!d) throw new ApiError(404, "not_found", "Due not found");
   const live = and(eq(duePayments.dueId, dueId), isNotNull(duePayments.advanceId), isNull(duePayments.releasedAt));
   const rows = await tx.select().from(duePayments).where(live);
   if (!rows.length) return 0;
@@ -111,7 +112,6 @@ export async function releaseAdvances(tx: Tx, me: Actor, dueId: number): Promise
   }
   // kept in the database, marked released (a record for checking the books); the app ignores it
   await tx.update(duePayments).set({ releasedAt: sql`now()` }).where(live);
-  const [d] = await tx.select().from(dues).where(and(eq(dues.id, dueId), eq(dues.orgId, me.orgId))).for("update");
   const paid = r2(Number(d.paid) - back);
   await tx.update(dues).set({ paid: String(paid), status: paid <= 0 ? "open" : "part_paid", updatedBy: me.username, updatedAt: sql`now()` }).where(eq(dues.id, dueId));
   return back;

@@ -20,7 +20,7 @@ export function ApprovalBell() {
   // while open, the list stays as it was when opened (answers marked seen don't vanish while read);
   // it refreshes once closed
   const [snap, setSnap] = useState<typeof live>(null);
-  const s = open && snap ? snap : live;
+
   /** seen was sent for this opening; the list refreshes once it closes */
   const sent = useRef(false);
   const marked = useRef(false);
@@ -39,6 +39,8 @@ export function ApprovalBell() {
   useDismiss(ref, open, close);
   // as the server decides: a shop's owner only when it has no approvals module
   const decider = can("approvals.decide") || (shop && can("users.manage"));
+  // only shop staff mark answers seen by opening it: their list holds still while read; others see it live
+  const s = open && snap && shop && !decider ? snap : live;
   // in a shop, staff read the owner's answers right here: opening the bell is seeing the ones it shows
   // (any more come up next time). Sent once the list is there, even if the bell opened before it loaded.
   useEffect(() => {

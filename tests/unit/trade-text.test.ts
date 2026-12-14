@@ -72,3 +72,18 @@ describe("WhatsApp webhook", () => {
     expect(m).toContain("Please make payment");
   });
 });
+
+describe("billMessage with an advance and earlier balances", () => {
+  it("leaves out a bill the advance paid in full from the sum", () => {
+    const m = billMessage({ lines: [{ name: "Kumkum", qty: 2, unit: "pcs", rate: 250 }], total: 500, fromAdvance: 500 }, [1000]);
+    expect(m).toContain("Paid from your advance 500 rs");
+    expect(m).toContain("Earlier balance 1000 rs");
+    expect(m).not.toContain("+ 0");
+    expect(m).toContain("Please make payment");
+  });
+  it("adds this bill's part when some of it is still owed", () => {
+    const m = billMessage({ lines: [{ name: "Kumkum", qty: 2, unit: "pcs", rate: 250 }], total: 500, fromAdvance: 200 }, [1000]);
+    expect(m).toContain("1000 + 300 = 1300 rs");
+  });
+});
+

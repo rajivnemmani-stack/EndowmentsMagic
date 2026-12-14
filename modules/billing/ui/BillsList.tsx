@@ -96,7 +96,8 @@ export function BillsList({ nav, setup }: { nav: Nav; setup: Setup | null }) {
                     </div>
                     {b.status === "posted" && (
                       <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-neutral-600">
-                        {b.received > 0 && <span>{tr("Received {amount}", { amount: rs(b.received) })}</span>}
+                        {b.received > b.fromAdvance && <span>{tr("Received {amount}", { amount: rs(b.received - b.fromAdvance) })}</span>}
+                        {b.fromAdvance > 0 && <span>{tr("From their advance {amount}", { amount: rs(b.fromAdvance) })}</span>}
                         {b.balance > 0 && <span className="font-medium text-neutral-800">{tr("Balance {amount}", { amount: rs(b.balance) })}</span>}
                         {b.balance > 0 && <span>{tr("pay by {date}", { date: formatDayShort(b.dueDate, locale) })}</span>}
                         {b.promisedOn && b.balance > 0 && <span className="text-sky-800">{tr("promised {date}", { date: formatDayShort(b.promisedOn, locale) })}</span>}

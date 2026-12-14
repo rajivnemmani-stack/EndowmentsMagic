@@ -238,4 +238,5 @@ export const billing: Dictionary = {
   "A bill has already used part of this advance. Cancel that bill first.": "ఈ అడ్వాన్స్‌లో కొంత ఇప్పటికే ఒక బిల్లుకు వాడారు. ముందు ఆ బిల్లు రద్దు చేయండి.",
   "{amount} of {total} paid from their advance": "{total}లో {amount} వారి అడ్వాన్స్ నుండి చెల్లింది",
   "Remove this old balance of {amount}? Use this only if it was entered by mistake. The {paid} their advance paid goes back to the advance.": "{amount} పాత బాకీని తీసివేయాలా? పొరపాటున నమోదు చేస్తే మాత్రమే వాడండి. వారి అడ్వాన్స్ నుండి చెల్లించిన {paid} తిరిగి అడ్వాన్స్‌కు వెళ్తుంది.",
+  "From their advance {amount}": "వారి అడ్వాన్స్ నుండి {amount}",
 };

@@ -23,7 +23,10 @@ export function billMessage(
   const adv = b.fromAdvance ?? 0;
   const due = Math.round((b.total - adv) * 100) / 100;
   if (adv > 0) out.push(`Paid from your advance ${rs(adv)}`, ...(due > 0 ? [`To pay ${rs(due)}`] : []));
-  if (earlierBalances.length) out.push("", `${[...earlierBalances, due].map(n).join(" + ")} = ${rs([...earlierBalances, due].reduce((s, v) => s + v, 0))}`);
+  // what they owe in all: earlier bills plus this one (left out when nothing of it is owed)
+  const parts = due > 0 ? [...earlierBalances, due] : earlierBalances;
+  if (parts.length > 1) out.push("", `${parts.map(n).join(" + ")} = ${rs(parts.reduce((s, v) => s + v, 0))}`);
+  else if (earlierBalances.length) out.push("", `Earlier balance ${rs(parts[0])}`);
   if (b.docNo) out.push(`(${b.docNo})`);
   const owed = due + earlierBalances.reduce((s, v) => s + v, 0);
   if (owed > 0) out.push("", "Please make payment");

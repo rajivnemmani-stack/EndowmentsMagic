@@ -252,4 +252,6 @@ export const stock: Dictionary = {
   "It could not be done: {reason}": "అది చేయలేకపోయాం: {reason}",
   "This is already waiting for the owner's OK.": "ఇది ఇప్పటికే యజమాని ఓకే కోసం వేచి ఉంది.",
   "It covered sales made before it was entered: those show as below zero again until stock comes in.": "ఇది నమోదు కాకముందే అమ్మిన వాటిని పూడ్చింది: స్టాక్ వచ్చే వరకు అవి మళ్ళీ సున్నా కంటే తక్కువగా చూపిస్తాయి.",
+  "It goes for approval; the stock changes once it is approved.": "ఇది ఆమోదానికి వెళ్తుంది; ఆమోదించాకే స్టాక్ మారుతుంది.",
+  "Send for approval": "ఆమోదానికి పంపండి",
 };

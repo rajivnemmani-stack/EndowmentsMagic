@@ -716,9 +716,10 @@ function ProduceDialog({ data, onClose, onDone }: { data: Masters; onClose: () =
 function IssueDialog({ data, itemType, stock, onClose, onDone }: { data: Masters; itemType: ItemType; stock: StockRowDTO[]; onClose: () => void; onDone: (t: string) => Promise<void> }) {
   const { tr, lang, unitLabel } = useI18n();
   const today = todayIST();
-  const { trade } = useBusiness();
+  const { trade, ownerOks } = useBusiness();
   const { can } = useSession();
   // in a shop only the owner takes stock out straight away; anyone else's goes to the owner for an OK
+  // (or, with the approvals module on, to the Approvals screen)
   const asks = trade && !can("users.manage");
   // a trader takes stock out only when it is damaged or given free; he sells through bills
   const [draft, setF, clear] = useDraft(`issue.${itemType}`, { itemId: 0, qty: "", date: today, note: itemType === "finished_good" && !trade ? "Sold at counter" : "" });
@@ -764,9 +765,9 @@ function IssueDialog({ data, itemType, stock, onClose, onDone }: { data: Masters
           </label>
         </div>
         <input value={f.note === "Sold at counter" ? tr(f.note) : f.note} onChange={(e) => setF({ ...f, note: e.target.value })} className={field} placeholder={trade ? tr("What happened, e.g. broken, given free (optional)") : tr("Reason / where it went (optional)")} />
-        {asks && <p className="text-sm text-neutral-600">{tr("The owner sees this on their Home and says OK before the stock changes.")}</p>}
+        {asks && <p className="text-sm text-neutral-600">{ownerOks ? tr("The owner sees this on their Home and says OK before the stock changes.") : tr("It goes for approval; the stock changes once it is approved.")}</p>}
         {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
-        <button type="submit" disabled={busy || !f.itemId || !(Number(f.qty) > 0) || Number(f.qty) > available} className={big}>{asks ? tr("Send to the owner") : tr("Take out of stock")}</button>
+        <button type="submit" disabled={busy || !f.itemId || !(Number(f.qty) > 0) || Number(f.qty) > available} className={big}>{asks ? (ownerOks ? tr("Send to the owner") : tr("Send for approval")) : tr("Take out of stock")}</button>
       </form>
     </Modal>
   );

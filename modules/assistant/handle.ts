@@ -49,7 +49,7 @@ const HELP = [
   "I read it back first. Reply YES to save, NO to drop it.",
 ].join("\n");
 
-type BillDraft = { kind: "bill"; clientId: number; billDate: string; lines: { itemId: number; qty: number; rate: number | null }[]; /** what the draft said their advance pays */ fromAdvance?: number };
+type BillDraft = { kind: "bill"; clientId: number; billDate: string; lines: { itemId: number; qty: number; rate: number | null }[]; /** what the draft said their advance pays, and the total */ fromAdvance?: number; total?: number };
 type PaymentDraft = { kind: "payment"; clientId: number; amount: number; paidOn: string; cashAccountId: number; balanceWas?: number };
 type Draft = BillDraft | PaymentDraft;
 
@@ -246,12 +246,19 @@ async function ownerMessage(me: Actor, m: { inboxId: number; from: string; body:
       const total = r2(shown.reduce((s, x) => s + q3(x.qty) * r2(x.rate), 0));
       const st = await customerStatement(me.orgId, who.id);
       // what he confirms is what is saved: money they paid ahead pays it first
-      // their advance pays any older open dues first, then this bill (as applyAdvances does)
-      const openBefore = st.open.reduce((s, o) => s + o.balance, 0);
-      const fromAdvance = r2(Math.min(total, Math.max(0, st.advance - openBefore)));
-      const preview = billMessage({ lines: shown, total, fromAdvance, advanceLeft: r2(Math.max(0, st.advance - openBefore - fromAdvance)) }, st.open.map((o) => o.balance)).replace(/\n\n?(?:Please make payment|Nothing to pay\. Thank you!)$/, "");
+      // their advance pays older open dues first, oldest first (as applyAdvances does), then this bill
+      let advance = st.advance;
+      const earlier = st.open
+        .map((o) => {
+          const used = Math.min(advance, o.balance);
+          advance = r2(advance - used);
+          return r2(o.balance - used);
+        })
+        .filter((b) => b > 0);
+      const fromAdvance = r2(Math.min(total, advance));
+      const preview = billMessage({ lines: shown, total, fromAdvance, advanceLeft: r2(advance - fromAdvance) }, earlier).replace(/\n\n?(?:Please make payment|Nothing to pay\. Thank you!)$/, "");
       const summary = `Bill to ${who.name}:\n${preview}\n\nReply YES to save${who.phone && who.whatsappOptIn ? " and send it to them" : ""}, NO to drop.`;
-      await saveDraft(me, m, { kind: "bill", clientId: who.id, billDate: today, lines, fromAdvance }, summary);
+      await saveDraft(me, m, { kind: "bill", clientId: who.id, billDate: today, lines, fromAdvance, total }, summary);
       return "bill draft";
     }
   }
@@ -288,6 +295,8 @@ async function confirmDraft(me: Actor, d: Draft): Promise<string> {
       d.fromAdvance !== undefined && Math.abs(saved.fromAdvance - d.fromAdvance) > 0.001
         ? `\nNote: their advance paid ${formatRupees(saved.fromAdvance)} of this bill. The draft said ${formatRupees(d.fromAdvance)}.`
         : "";
+    // a price changed between the draft and his YES
+    const totalNote = d.total !== undefined && Math.abs(r.total - d.total) > 0.001 ? `\nNote: the bill came to ${formatRupees(r.total)}. The draft said ${formatRupees(d.total)} (a price changed meanwhile).` : "";
     let sent = "";
     if (client?.phone && client.whatsappOptIn) {
       const earlier = st.open.filter((o) => o.billNo !== r.docNo).map((o) => o.balance);
@@ -304,7 +313,7 @@ async function confirmDraft(me: Actor, d: Draft): Promise<string> {
       });
       sent = `\nSent to ${client.name}.`;
     }
-    return `Saved ${r.docNo}: ${formatRupees(r.total)}.\n${st.client.name} now ${standing(st)}.${sent}${shortNote}${advNote}`;
+    return `Saved ${r.docNo}: ${formatRupees(r.total)}.\n${st.client.name} now ${standing(st)}.${sent}${shortNote}${totalNote}${advNote}`;
   }
   const r = await db.transaction((tx) => receiveFromCustomer(tx, me, { clientId: d.clientId, paidOn: d.paidOn, amount: d.amount, cashAccountId: d.cashAccountId, instrumentRef: null, dueIds: null, balanceWas: d.balanceWas ?? null }));
   const st = await customerStatement(me.orgId, d.clientId);

@@ -102,6 +102,7 @@ export async function releaseAdvances(tx: Tx, me: Actor, dueId: number): Promise
   // the due first, so two releases of it can't both give the same money back
   const [d] = await tx.select().from(dues).where(and(eq(dues.id, dueId), eq(dues.orgId, me.orgId))).for("update");
   if (!d) throw new ApiError(404, "not_found", "Due not found");
+  if (d.status === "cancelled") return 0;
   const live = and(eq(duePayments.dueId, dueId), isNotNull(duePayments.advanceId), isNull(duePayments.releasedAt));
   const rows = await tx.select().from(duePayments).where(live);
   if (!rows.length) return 0;

@@ -57,7 +57,9 @@ export function ApprovalsScreen() {
       setErr("");
       setRows(body.requests);
       if (box === "mine") {
-        await fetch("/api/approvals/seen", { method: "POST" }).catch(() => null);
+        // only the answers on screen count as seen (a status filter may hide some)
+        const ids = (body.requests as { id: number; status: string }[]).filter((r) => r.status !== "pending" && r.status !== "applying").map((r) => r.id).slice(0, 100);
+        if (ids.length) await fetch("/api/approvals/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) }).catch(() => null);
         window.dispatchEvent(new Event(APPROVALS_CHANGED));
       }
     })();

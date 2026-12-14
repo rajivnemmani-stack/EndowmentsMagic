@@ -40,7 +40,9 @@ export function ApprovalBell() {
   // as the server decides: a shop's owner only when it has no approvals module
   const decider = can("approvals.decide") || (shop && can("users.manage"));
   // only shop staff mark answers seen by opening it: their list holds still while read; others see it live
-  const s = open && snap && shop && !decider ? snap : live;
+  // (the list only: the counts stay live)
+  const list = (open && snap && shop && !decider ? snap : live)?.latest ?? [];
+  const s = live;
   // in a shop, staff read the owner's answers right here: opening the bell is seeing the ones it shows
   // (any more come up next time). Sent once the list is there, even if the bell opened before it loaded.
   useEffect(() => {
@@ -56,7 +58,10 @@ export function ApprovalBell() {
         // keep showing what was read, even if the list refreshes while open
         setSnap((cur) => cur ?? live);
       })
-      .catch(() => null);
+      .catch(() => {
+        // not saved (offline?): try again on the next refresh while it is open
+        sent.current = false;
+      });
   }, [open, live, shop, decider]);
   if (!me) return null;
   const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
@@ -94,7 +99,7 @@ export function ApprovalBell() {
               <b>{t("apMine")}</b>: {tr("{n} waiting", { n: s?.waiting ?? 0 })}{s?.decided ? `, ${tr("{n} decided (new)", { n: s.decided })}` : ""}
             </div>
           )}
-          {s?.latest.map((l) => {
+          {list.map((l) => {
             const body = (
               <>
                 <span className="block truncate">{tr(l.title)}</span>

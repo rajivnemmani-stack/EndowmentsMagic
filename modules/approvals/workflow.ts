@@ -297,20 +297,25 @@ export async function approvalSummary(me: Actor): Promise<ApprovalSummaryDTO> {
   const decideIn = entitiesDeciding(me);
   const todo = and(inArray(approvalRequests.orgId, nonEmpty(decideIn)), eq(approvalRequests.status, "pending"), ne(approvalRequests.requestedBy, me.id));
   const mine = eq(approvalRequests.requestedBy, me.id);
-  const [[toDecide], [decided], [waiting], latest] = await Promise.all([
-    db.select({ n: count() }).from(approvalRequests).where(todo),
-    db.select({ n: count() }).from(approvalRequests).where(and(mine, notInArray(approvalRequests.status, ["pending", "applying"]), isNull(approvalRequests.requesterSeenAt))),
-    db.select({ n: count() }).from(approvalRequests).where(and(mine, inArray(approvalRequests.status, ["pending", "applying"]))),
+  const items = (where: ReturnType<typeof and>, answersFirst: boolean) =>
     db
       .select({ id: approvalRequests.id, title: approvalRequests.title, entityName: organizations.name, requestedByName: approvalRequests.requestedByName, requestedAt: approvalRequests.requestedAt, status: approvalRequests.status })
       .from(approvalRequests)
       .innerJoin(organizations, eq(organizations.id, approvalRequests.orgId))
-      .where(decideIn.length ? todo : and(mine, isNull(approvalRequests.requesterSeenAt)))
+      .where(where)
       // for the maker, answers first (they are the news; waiting ones mustn't push them off the list)
-      .orderBy(...(decideIn.length ? [] : [sql`case when ${approvalRequests.status} in ('pending', 'applying') then 1 else 0 end`]), desc(approvalRequests.id))
-      .limit(5),
+      .orderBy(...(answersFirst ? [sql`case when ${approvalRequests.status} in ('pending', 'applying') then 1 else 0 end`] : []), desc(approvalRequests.id))
+      .limit(5);
+  const myUnseen = and(mine, isNull(approvalRequests.requesterSeenAt));
+  const [[toDecide], [decided], [waiting], latest, mineList] = await Promise.all([
+    db.select({ n: count() }).from(approvalRequests).where(todo),
+    db.select({ n: count() }).from(approvalRequests).where(and(mine, notInArray(approvalRequests.status, ["pending", "applying"]), isNull(approvalRequests.requesterSeenAt))),
+    db.select({ n: count() }).from(approvalRequests).where(and(mine, inArray(approvalRequests.status, ["pending", "applying"]))),
+    decideIn.length ? items(todo, false) : items(myUnseen, true),
+    items(myUnseen, true),
   ]);
-  return { toDecide: toDecide.n, decided: decided.n, waiting: waiting.n, latest: latest.map((l) => ({ ...l, requestedAt: l.requestedAt.toISOString() })) };
+  const iso = (l: (typeof latest)[number]) => ({ ...l, requestedAt: l.requestedAt.toISOString() });
+  return { toDecide: toDecide.n, decided: decided.n, waiting: waiting.n, latest: latest.map(iso), mine: mineList.map(iso) };
 }
 
 /** The maker has seen the decisions on their requests: all of them, or only those shown (the bell lists a few). */

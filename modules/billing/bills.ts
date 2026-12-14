@@ -60,7 +60,7 @@ export async function createBill(
   me: Actor,
   input: z.infer<typeof BillInput>,
   source: "app" | "whatsapp" = "app",
-): Promise<{ id: number; docNo: string; total: number; short: { itemId: number; name: string; unit: string; had: number; wanted: number }[] }> {
+): Promise<{ id: number; docNo: string; total: number; short: { itemId: number; name: string; unit: string; had: number; wanted: number }[]; /** paid from their advance */ fromAdvance: number }> {
   assertNotFuture(input.billDate);
   const client = (await clientsById(tx, me.orgId, [input.clientId])).get(input.clientId);
   if (!client) throw new ApiError(404, "not_found", "Customer not found");
@@ -113,7 +113,9 @@ export async function createBill(
   });
   // money they paid ahead (an advance) pays this bill first
   await applyAdvances(tx, me, client.id);
-  return { id: bill.id, docNo, total, short };
+  // a new bill is paid only from their advance so far
+  const fromAdvance = (await dueForBill(tx, me.orgId, docNo))?.paid ?? 0;
+  return { id: bill.id, docNo, total, short, fromAdvance };
 }
 
 /** Cancel a bill made by mistake: stock back, sale and cost reversed, due cancelled. Not once money was received. */

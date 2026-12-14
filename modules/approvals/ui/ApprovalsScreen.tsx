@@ -60,7 +60,7 @@ export function ApprovalsScreen() {
         // with no filter, opening Mine is seeing them all; with one, only the answers it shows
         const ids = (body.requests as { id: number; status: string }[]).filter((r) => r.status !== "pending" && r.status !== "applying").map((r) => r.id);
         if (!status) await fetch("/api/approvals/seen", { method: "POST" }).catch(() => null);
-        else if (ids.length) await fetch("/api/approvals/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: ids.slice(0, 100) }) }).catch(() => null);
+        else for (let i = 0; i < ids.length; i += 100) await fetch("/api/approvals/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: ids.slice(i, i + 100) }) }).catch(() => null);
         window.dispatchEvent(new Event(APPROVALS_CHANGED));
       }
     })();

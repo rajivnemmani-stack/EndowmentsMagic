@@ -34,7 +34,10 @@ export function ApprovalBell() {
   const decider = can("approvals.decide") || (shop && can("users.manage"));
   // only shop staff mark answers seen by opening it: their list holds still while read; others see it live
   // (the list only: the counts stay live)
-  const list = (open && snap && shop && !decider ? snap : live)?.latest ?? [];
+  // shop staff see their own (answers first), even if they decide in another business
+  const staffBell = shop && !decider;
+  const pick = (x: typeof live) => (staffBell ? x?.mine : x?.latest) ?? [];
+  const list = pick(open && snap && staffBell ? snap : live);
   const s = live;
   // in a shop, staff read the owner's answers right here: opening the bell is seeing the ones it shows
   // (any more come up next time). Sent once the list is there, even if the bell opened before it loaded.
@@ -43,7 +46,7 @@ export function ApprovalBell() {
     const view = snap ?? live;
     if (!open || !view || sent.current || !shop || decider) return;
     sent.current = true;
-    const shown = view.latest.filter((l) => l.status !== "pending" && l.status !== "applying").map((l) => l.id);
+    const shown = view.mine.filter((l) => l.status !== "pending" && l.status !== "applying").map((l) => l.id);
     if (!shown.length) return;
     void sendNow("/api/approvals/seen", "POST", { ids: shown })
       .then(() => {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { todayIST } from "@/modules/platform/dates";
+import { addDays, todayIST } from "@/modules/platform/dates";
 import { addStaff, getJson, newShop, type Shop, switchTo } from "@/tests/e2e/helpers";
 
 /**
@@ -21,7 +21,11 @@ async function shot(page: Page, name: string) {
 const onHand = async (s: Shop) => ((await getJson(s.r, "/api/bills/setup")).products as { id: number; onHand: number }[]).find((p) => p.id === s.productId)!.onHand;
 const profit = async (s: Shop) => {
   const rows: { line: string; amount: number }[] = (await getJson(s.r, `/api/reports/trade-profit?kind=month&period=${todayIST().slice(0, 7)}`)).rows;
-  const v = (l: string) => rows.find((x) => x.line === l)?.amount ?? 0;
+  const v = (l: string) => {
+    const row = rows.find((x) => x.line === l);
+    expect(row, `the "${l}" line`).toBeDefined();
+    return row!.amount;
+  };
   return { sales: v("Sales"), cost: v("Cost of the goods sold") };
 };
 const statement = async (s: Shop) => (await getJson(s.r, `/api/bills/customers/${s.customerId}`)).statement as { balance: number; advance: number; received: number };
@@ -240,6 +244,39 @@ test("money from a customer who owes nothing is kept as their advance", async ({
   await rm.getByTestId("receive-save").click();
   await expect(rm.getByRole("status")).toContainText(`Received ₹500 from ${s.customer}. ₹500 kept as their advance`);
   expect(await statement(s)).toMatchObject({ balance: -500, advance: 500, received: 500 });
+
+  // it was typed by mistake: undone, as if it never came
+  await page.goto(`/bills?tab=customers&customer=${s.customerId}`);
+  page.once("dialog", (d) => void d.accept());
+  await page.getByTestId("customer-sheet").getByTestId("advance-undo").click();
+  await expect(page.getByTestId("customer-sheet").getByRole("status")).toContainText("The ₹500 advance is undone.");
+  expect(await statement(s)).toMatchObject({ balance: 0, advance: 0, received: 0 });
+  expect((await getJson(s.r, "/api/bills/home")).month.received).toBe(0);
+  await expect(page.getByTestId("customer-sheet").getByTestId("customer-payments")).toHaveCount(0);
+
+  // once a bill has used an advance, it can't be undone (the bill would have to go first)
+  await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 100, paidOn: todayIST(), cashAccountId: (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id, instrumentRef: null, dueIds: null } });
+  await billApi(s, 2);
+  const st = (await getJson(s.r, `/api/bills/customers/${s.customerId}`)).statement as { payments: { advance: { id: number; undoable: boolean } | null }[] };
+  const adv = st.payments.find((p) => p.advance)!.advance!;
+  expect(adv.undoable).toBe(false);
+  const refused = await s.r.post(`/api/payments/advances/${adv.id}/undo`, { data: { reason: "test" } });
+  expect(refused.status()).toBe(409);
+  expect((await refused.json()).message).toBe("A bill has already used part of this advance. Cancel that bill first.");
+});
+
+test("a back-dated bill saved past the stock is filled at once by stock already entered later", async ({ page }) => {
+  const s = await newShop(page);
+  // the 10 came in 5 days ago; a bill from a week ago for 3 is short on its day
+  const res = await s.r.post("/api/bills", { data: { clientId: s.customerId, billDate: addDays(todayIST(), -7), dueDate: null, notes: null, lines: [{ itemId: s.productId, qty: 3, rate: null }], allowShort: true } });
+  expect(res.ok(), await res.text()).toBeTruthy();
+  // the 3 come out of the 10 now: 7 left, all agree, and the 3 cost what the 10 cost
+  expect(await onHand(s)).toBe(7);
+  expect(await stockWorth(s)).toBe(140);
+  expect(await profit(s)).toMatchObject({ cost: -60 });
+  await billApi(s, 7);
+  const more = await s.r.post("/api/bills", { data: { clientId: s.customerId, billDate: todayIST(), dueDate: null, notes: null, lines: [{ itemId: s.productId, qty: 1, rate: null }] } });
+  expect(more.status()).toBe(422);
 });
 
 test("staff: damaged stock waits for the owner's OK on Home; the owner's own goes straight through; no purchases or stock costs", async ({ page }) => {
@@ -280,6 +317,10 @@ test("staff: damaged stock waits for the owner's OK on Home; the owner's own goe
     await expect(page.getByTestId("ap-toast").getByRole("link")).toHaveCount(0);
     await expect(page.getByTestId("issue-form")).toHaveCount(0);
   }
+  // a bill for more than the stock: staff are told to ask the owner (they don't enter stock)
+  const short = await s.r.post("/api/bills", { data: { clientId: s.customerId, billDate: todayIST(), dueDate: null, notes: null, lines: [{ itemId: s.productId, qty: 50, rate: null }] } });
+  expect((await short.json()).message).toContain("Lower the quantity, or ask the owner to add what was bought.");
+
   await staffDamaged("2");
   await shot(page, "staff-damaged-sent");
   expect(await onHand(s)).toBe(10);

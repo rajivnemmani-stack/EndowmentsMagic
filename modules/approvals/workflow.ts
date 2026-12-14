@@ -88,8 +88,14 @@ const roleIn = (me: Actor, orgId: number) => me.entities.find((e) => e.id === or
 const canIn = (me: Actor, orgId: number, p: Permission) => me.entities.some((e) => e.id === orgId && e.permissions.includes(p));
 const entitiesWhere = (me: Actor, p: Permission) => me.entities.filter((e) => e.permissions.includes(p)).map((e) => e.id);
 const approvalsOn = (me: Actor) => me.tenant.modules.includes("approvals");
-/** who decides: the final authority, or (no approvals module) the owner */
-const decidesIn = (me: Actor, orgId: number) => canIn(me, orgId, DECIDE) || (!approvalsOn(me) && canIn(me, orgId, OWNER));
+/**
+ * A shop's owner deciding in their own shop: only the entity being worked in, and only when that
+ * business has no approvals module (its modules are the ones known here). Anywhere else, only the
+ * final authority decides.
+ */
+const ownerHere = (me: Actor, orgId: number) => orgId === me.orgId && !approvalsOn(me) && canIn(me, orgId, OWNER);
+/** who decides: the final authority, or (a shop) its owner */
+const decidesIn = (me: Actor, orgId: number) => canIn(me, orgId, DECIDE) || ownerHere(me, orgId);
 const entitiesDeciding = (me: Actor) => me.entities.filter((e) => decidesIn(me, e.id)).map((e) => e.id);
 const isUniqueViolation = (e: unknown): boolean =>
   !!e && typeof e === "object" && ((e as { code?: string }).code === "23505" || isUniqueViolation((e as { cause?: unknown }).cause));
@@ -182,7 +188,7 @@ export async function decide(me: Actor, id: number, approve: boolean, note: stri
 
   if (!approve) {
     // a shop's owner just says Not OK; with approvals in use, the reason is part of the record
-    if (approvalsOn(me) && (!text || text.length < 3)) throw new ApiError(400, "note_required", "Please say why it is rejected");
+    if (!ownerHere(me, req.orgId) && (!text || text.length < 3)) throw new ApiError(400, "note_required", "Please say why it is rejected");
     await db.transaction(async (tx) => {
       const [row] = await tx.update(approvalRequests).set({ status: "rejected", ...decided }).where(and(eq(approvalRequests.id, id), eq(approvalRequests.status, "pending"))).returning({ id: approvalRequests.id });
       if (!row) throw new ApiError(409, "decided", "This request has already been decided");

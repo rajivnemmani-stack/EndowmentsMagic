@@ -226,8 +226,8 @@ export async function customerStatement(orgId: number, clientId: number): Promis
     open: open.map((d) => ({ dueId: d.id, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), billDate: d.billDate, dueDate: d.dueDate, amount: d.amount, paid: d.paid, balance: d.balance, promisedOn: d.promisedOn, description: d.description })),
     // money that came in: payments for bills, and advances (a bill paid from an advance is not new money)
     payments: [
-      ...dues.flatMap((d) => d.payments.filter((p) => !p.fromAdvance).map((p) => ({ paidOn: p.paidOn, amount: p.amount, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), voucherNo: p.voucherNo, advance: false }))),
-      ...advances.map((a) => ({ paidOn: a.receivedOn, amount: a.amount, billNo: a.docNo, old: false, voucherNo: a.docNo, advance: true })),
+      ...dues.flatMap((d) => d.payments.filter((p) => !p.fromAdvance).map((p) => ({ paidOn: p.paidOn, amount: p.amount, billNo: d.billNo ?? d.docNo, old: isOldBalance(d), voucherNo: p.voucherNo, advance: null }))),
+      ...advances.map((a) => ({ paidOn: a.receivedOn, amount: a.amount, billNo: a.docNo, old: false, voucherNo: a.docNo, advance: { id: a.id, undoable: a.used === 0 } })),
     ].sort((a, b) => (a.paidOn < b.paidOn ? 1 : a.paidOn > b.paidOn ? -1 : 0)),
   };
 }

@@ -121,7 +121,7 @@ const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("e
  * fix it, product by product: stock that came in after the bill's date means opening stock is
  * missing; otherwise it simply isn't there. One sentence per part, so each can be translated.
  */
-async function shortageError(db: Executor, orgId: number, short: { itemId: number; wanted: number; available: number }[], hint: string | "bill", date: string) {
+async function shortageError(db: Executor, orgId: number, short: { itemId: number; wanted: number; available: number }[], hint: string | "bill", date: string, canBuy = true) {
   const facts = new Map((await itemFacts(db, orgId, { ids: short.map((s) => s.itemId) })).map((f) => [f.id, f]));
   const bill = hint === "bill";
   const past = date < todayIST();
@@ -140,8 +140,9 @@ async function shortageError(db: Executor, orgId: number, short: { itemId: numbe
     // which of them are here today: for those, the stock he had back then was never entered
     const now = past ? await allocate(db, orgId, short.map((s) => ({ itemId: s.itemId, qty: s.wanted })), todayIST()) : [];
     const cameLater = short.filter((s) => now.find((n) => n.itemId === s.itemId && n.available >= n.wanted));
-    if (cameLater.length) tips.push(`If you already had it on ${day}, add it under Stock → Opening stock, dated ${day} or earlier.`);
-    if (cameLater.length < short.length) tips.push("Lower the quantity, or first add what you bought under Purchases → Stock bought.");
+    // staff don't enter stock: they ask the owner
+    if (cameLater.length) tips.push(canBuy ? `If you already had it on ${day}, add it under Stock → Opening stock, dated ${day} or earlier.` : `If it was there on ${day}, ask the owner to add it as opening stock.`);
+    if (cameLater.length < short.length) tips.push(canBuy ? "Lower the quantity, or first add what you bought under Purchases → Stock bought." : "Lower the quantity, or ask the owner to add what was bought.");
   } else if (hint) tips.push(hint);
   return new ApiError(422, "shortage", [...lines, ...tips].join(" "));
 }
@@ -284,7 +285,7 @@ export async function stockOut(
   await lockItems(tx, input.lines.map((l) => l.itemId));
   const plan = await allocate(tx, me.orgId, input.lines, input.date);
   const short = plan.filter((p) => p.available < p.wanted);
-  if (short.length && !input.allowShort) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "", input.date);
+  if (short.length && !input.allowShort) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "", input.date, me.permissions.has("purchases.receive"));
   await insertMoves(tx, me, plan.flatMap((p) => p.allocations.map((a) => ({ lotId: a.lotId, itemId: p.itemId, type: "issue" as const, qty: -a.qty, date: input.date, doc: input.doc, note: input.note }))));
   // sold more than the app knew of (a shop that doesn't always know its stock): the rest comes out
   // of a short batch at the expected cost, so profit stays right; stock shows below zero until what
@@ -298,6 +299,8 @@ export async function stockOut(
     out.push({ itemId: p.itemId, name: it.name, unit: facts?.unit ?? "", had: p.available, wanted: p.wanted });
   }
   await publishMaterialsOut(tx, me, input.doc, input.date, input.reason ?? "issue");
+  // a back-dated bill can be short on its day while later stock is already here: that fills it now
+  if (out.length) await coverShort(tx, me, out.map((o) => o.itemId), todayIST());
   return { short: out };
 }
 

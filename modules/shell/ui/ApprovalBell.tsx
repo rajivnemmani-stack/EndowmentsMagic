@@ -25,7 +25,10 @@ export function ApprovalBell() {
   const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
   const toggle = () => {
     // in a shop, staff read the owner's answers right here: opening the bell is seeing them
-    if (!open && trade && !decider && s?.decided) void fetch("/api/approvals/seen", { method: "POST" }).catch(() => null);
+    if (!open && trade && !decider && s?.decided)
+      void fetch("/api/approvals/seen", { method: "POST" })
+        .then((r) => r.ok && window.dispatchEvent(new Event(APPROVALS_CHANGED)))
+        .catch(() => null);
     setOpen((v) => !v);
   };
   const where = (id: number) => (trade ? "/bills" : `/approvals?box=${decider ? "todo" : "mine"}&open=${id}`);

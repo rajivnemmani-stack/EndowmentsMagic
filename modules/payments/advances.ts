@@ -1,10 +1,10 @@
 import "server-only";
-import { and, asc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type { Actor } from "@/modules/identity";
 import { ApiError, type Executor, nextDocNo, type Tx } from "@/modules/platform";
 import { r2 } from "@/modules/platform/client";
 import { lockClient, partyFact } from "@/modules/parties";
-import { accountFacts, post } from "@/modules/finance";
+import { accountFacts, post, reverse } from "@/modules/finance";
 import { customerAdvances, duePayments, dues } from "./schema";
 
 /**
@@ -56,7 +56,7 @@ export async function takeAdvance(
 /** Use what is left of a customer's advances for their open dues. Returns how much was used. */
 export async function applyAdvances(tx: Tx, me: Actor, clientId: number): Promise<number> {
   await lockCustomer(tx, me.orgId, clientId);
-  const advances = (await tx.select().from(customerAdvances).where(and(eq(customerAdvances.orgId, me.orgId), eq(customerAdvances.clientId, clientId))).orderBy(asc(customerAdvances.receivedOn), asc(customerAdvances.id)))
+  const advances = (await tx.select().from(customerAdvances).where(and(eq(customerAdvances.orgId, me.orgId), eq(customerAdvances.clientId, clientId), isNull(customerAdvances.cancelledAt))).orderBy(asc(customerAdvances.receivedOn), asc(customerAdvances.id)))
     .map((a) => ({ ...a, left: r2(Number(a.amount) - Number(a.used)) }))
     .filter((a) => a.left > 0);
   if (!advances.length) return 0;
@@ -66,6 +66,8 @@ export async function applyAdvances(tx: Tx, me: Actor, clientId: number): Promis
       .from(dues)
       .where(and(eq(dues.orgId, me.orgId), eq(dues.direction, "receive"), eq(dues.clientId, clientId), inArray(dues.status, ["open", "part_paid"])))
       .orderBy(asc(dues.billDate), asc(dues.id))
+      // a payment against one of these bills (settleDue locks its row) waits, so what is read here stays true
+      .for("update")
   ).sort((a, b) => Number(isOld(b)) - Number(isOld(a)));
   let used = 0;
   for (const d of open) {
@@ -102,7 +104,7 @@ export async function releaseAdvances(tx: Tx, me: Actor, dueId: number): Promise
     back = r2(back + Number(r.amount));
   }
   await tx.delete(duePayments).where(and(eq(duePayments.dueId, dueId), isNotNull(duePayments.advanceId)));
-  const [d] = await tx.select().from(dues).where(and(eq(dues.id, dueId), eq(dues.orgId, me.orgId)));
+  const [d] = await tx.select().from(dues).where(and(eq(dues.id, dueId), eq(dues.orgId, me.orgId))).for("update");
   const paid = r2(Number(d.paid) - back);
   await tx.update(dues).set({ paid: String(paid), status: paid <= 0 ? "open" : "part_paid", updatedBy: me.username, updatedAt: sql`now()` }).where(eq(dues.id, dueId));
   return back;
@@ -114,7 +116,7 @@ export async function advancesLeft(db: Executor, orgId: number, clientIds?: numb
   const rows = await db
     .select({ clientId: customerAdvances.clientId, left: sql<string>`sum(${customerAdvances.amount} - ${customerAdvances.used})` })
     .from(customerAdvances)
-    .where(and(eq(customerAdvances.orgId, orgId), clientIds ? inArray(customerAdvances.clientId, clientIds) : undefined))
+    .where(and(eq(customerAdvances.orgId, orgId), isNull(customerAdvances.cancelledAt), clientIds ? inArray(customerAdvances.clientId, clientIds) : undefined))
     .groupBy(customerAdvances.clientId);
   return new Map(rows.map((r) => [r.clientId, r2(Number(r.left))]).filter(([, v]) => (v as number) > 0) as [number, number][]);
 }
@@ -124,18 +126,35 @@ export async function advancesReceived(
   db: Executor,
   orgId: number,
   o: { from?: string; to?: string; clientId?: number },
-): Promise<{ clientId: number; docNo: string; receivedOn: string; amount: number; voucherId: number }[]> {
+): Promise<{ id: number; clientId: number; docNo: string; receivedOn: string; amount: number; used: number; voucherId: number }[]> {
   const rows = await db
     .select()
     .from(customerAdvances)
     .where(
       and(
         eq(customerAdvances.orgId, orgId),
+        isNull(customerAdvances.cancelledAt),
         o.from ? gte(customerAdvances.receivedOn, o.from) : undefined,
         o.to ? lte(customerAdvances.receivedOn, o.to) : undefined,
         o.clientId ? eq(customerAdvances.clientId, o.clientId) : undefined,
       ),
     )
     .orderBy(asc(customerAdvances.receivedOn), asc(customerAdvances.id));
-  return rows.map((r) => ({ clientId: r.clientId, docNo: r.docNo, receivedOn: r.receivedOn, amount: Number(r.amount), voucherId: r.voucherId }));
+  return rows.map((r) => ({ id: r.id, clientId: r.clientId, docNo: r.docNo, receivedOn: r.receivedOn, amount: Number(r.amount), used: Number(r.used), voucherId: r.voucherId }));
+}
+
+/**
+ * Undo an advance typed by mistake (₹5,000 for ₹500): its receipt is reversed, as if the money
+ * never came. Only while no bill has used it; once one has, that bill would have to be cancelled first.
+ */
+export async function undoAdvance(tx: Tx, me: Actor, id: number, reason: string): Promise<{ docNo: string; amount: number }> {
+  const [a] = await tx.select().from(customerAdvances).where(and(eq(customerAdvances.id, id), eq(customerAdvances.orgId, me.orgId)));
+  if (!a) throw new ApiError(404, "not_found", "Advance not found");
+  await lockCustomer(tx, me.orgId, a.clientId);
+  const [now] = await tx.select().from(customerAdvances).where(eq(customerAdvances.id, id));
+  if (now.cancelledAt) return { docNo: now.docNo, amount: Number(now.amount) };
+  if (Number(now.used) > 0) throw new ApiError(409, "used", "A bill has already used part of this advance. Cancel that bill first.");
+  await reverse(tx, me, now.voucherId, `${now.docNo} undone: ${reason}`);
+  await tx.update(customerAdvances).set({ cancelledAt: sql`now()`, cancelledBy: me.username }).where(eq(customerAdvances.id, id));
+  return { docNo: now.docNo, amount: Number(now.amount) };
 }

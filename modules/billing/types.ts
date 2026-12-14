@@ -47,7 +47,7 @@ export interface CustomerStatementDTO {
   advance: number;
   /** oldest first */
   open: { dueId: number; billNo: string; /** what they owed before the app, not a bill */ old: boolean; billDate: string; dueDate: string; amount: number; paid: number; balance: number; promisedOn: string | null; description: string }[];
-  payments: { paidOn: string; amount: number; billNo: string; old: boolean; voucherNo: string; /** money kept as their advance (billNo is its ADV- number) */ advance: boolean }[];
+  payments: { paidOn: string; amount: number; billNo: string; old: boolean; voucherNo: string; /** money kept as their advance (billNo is its ADV- number); undoable while no bill used it */ advance: { id: number; undoable: boolean } | null }[];
 }
 
 export interface ResellerSaleDTO {

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { useBusiness } from "@/modules/identity/client";
+import { useBusiness, useSession } from "@/modules/identity/client";
 import { addDays, ApiRejected, formatDay, send, todayIST, useI18n, useJson } from "@/modules/platform/client";
 import type { CustomerRowDTO } from "../types";
 import { field, Field, Notice, type Note, primaryBtn, qty as fmtQty, rs, secondaryBtn, Sheet, type Setup, useFailure } from "./kit";
@@ -30,6 +30,7 @@ export function NewBill({ setup, customerId, onClose, onSaved }: { setup: Setup;
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   const { trade } = useBusiness();
+  const { can } = useSession();
   // more than the app's stock: a warning he can save past (he doesn't always know his stock).
   // It belongs to these lines and date; any change asks again.
   const [shortWarn, setShortWarn] = useState<{ sig: string; text: string } | null>(null);
@@ -179,7 +180,7 @@ export function NewBill({ setup, customerId, onClose, onSaved }: { setup: Setup;
         {warn && (
           <div role="alert" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="bill-short">
             <p>{warn}</p>
-            <p>{tr("If you do have it, save anyway: the stock will show below zero until you add what you bought.")}</p>
+            <p>{can("purchases.receive") ? tr("If you do have it, save anyway: the stock will show below zero until you add what you bought.") : tr("If you do have it, save anyway: the stock will show below zero until the owner adds what was bought.")}</p>
             <button type="button" onClick={() => void save(true)} disabled={busy} className="rounded-md bg-amber-700 px-4 py-1.5 font-semibold text-white disabled:opacity-50" data-testid="bill-save-anyway">
               {tr("Save anyway")}
             </button>

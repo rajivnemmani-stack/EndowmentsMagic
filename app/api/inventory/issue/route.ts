@@ -9,6 +9,7 @@ import { CONTROLLED, controlled } from "../../_approvals";
  */
 export const POST = guarded("inventory.move", async (req, me) => {
   const input = await body(req, IssueInput);
-  if (businessKind(me.tenant.modules) === "trade") return controlled(req, me, CONTROLLED.stockDamaged, { ...input, by: me.displayName });
+  // the owner's (and a temple's) goes through in one transaction, safe to retry
+  if (businessKind(me.tenant.modules) === "trade" && !me.permissions.has("users.manage")) return controlled(req, me, CONTROLLED.stockDamaged, { ...input, by: me.displayName });
   return atomicOnce(me, idempotencyKey(req), "inventory.issue", (tx) => issue(tx, me, input));
 });

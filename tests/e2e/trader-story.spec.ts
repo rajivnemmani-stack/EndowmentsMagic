@@ -42,7 +42,11 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
   const month = today.slice(0, 7);
   const profit = async () => {
     const rows: { line: string; amount: number }[] = (await getJson(r, `/api/reports/trade-profit?kind=month&period=${month}`)).rows;
-    const v = (l: string) => rows.find((x) => x.line === l)?.amount ?? 0;
+    const v = (l: string) => {
+    const row = rows.find((x) => x.line === l);
+    expect(row, `the "${l}" line`).toBeDefined();
+    return row!.amount;
+  };
     return { sales: v("Sales"), cost: v("Cost of the goods sold") };
   };
   const sheet = page.getByTestId("customer-sheet");

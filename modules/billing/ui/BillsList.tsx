@@ -120,7 +120,7 @@ export function BillSheet({ id, setup, nav, onClose }: { id: number; setup: Setu
   const { can, me } = useSession();
   const fail = useFailure();
   const today = todayIST();
-  const { data, error, reload } = useJson<{ bill: BillDTO; earlier: number[] }>(`/api/bills/${id}`);
+  const { data, error, reload } = useJson<{ bill: BillDTO; earlier: number[]; advanceLeft: number }>(`/api/bills/${id}`);
   const [mode, setMode] = useState<"pay" | "cancel" | "promise" | null>(null);
   const [note, setNote] = useState<Note>(null);
   const b = data?.bill;
@@ -134,7 +134,7 @@ export function BillSheet({ id, setup, nav, onClose }: { id: number; setup: Setu
   if (!b) return <Sheet title={tr("Bill")} onClose={onClose} testId="bill-sheet">{error ? <p role="alert" className="m-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{tr(error)}</p> : <Loading />}</Sheet>;
   const st = billState(b, today);
   const open = b.status === "posted" && b.balance > 0;
-  const share = () => whatsappText(billMessage({ lines: b.lines, total: b.total, docNo: b.docNo, fromAdvance: b.fromAdvance }, data.earlier), b.clientPhone ?? undefined);
+  const share = () => whatsappText(billMessage({ lines: b.lines, total: b.total, docNo: b.docNo, fromAdvance: b.fromAdvance, advanceLeft: data.advanceLeft }, data.earlier), b.clientPhone ?? undefined);
   const owedBefore = data.earlier.reduce((s, v) => s + v, 0);
 
   return (

@@ -10,6 +10,8 @@ CREATE TABLE "customer_advances" (
 	"voucher_id" integer NOT NULL,
 	"created_by" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"cancelled_at" timestamp with time zone,
+	"cancelled_by" text,
 	CONSTRAINT "advance_amounts" CHECK ("customer_advances"."amount" > 0 and "customer_advances"."used" >= 0 and "customer_advances"."used" <= "customer_advances"."amount")
 );
 --> statement-breakpoint

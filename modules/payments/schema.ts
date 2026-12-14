@@ -89,6 +89,9 @@ export const customerAdvances = pgTable(
       .references(() => vouchers.id),
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** undone (typed by mistake, before any bill used it): its receipt is reversed; never deleted */
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelledBy: text("cancelled_by"),
   },
   (t) => [
     uniqueIndex("advances_org_doc_uq").on(t.orgId, t.docNo),

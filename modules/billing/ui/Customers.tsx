@@ -209,7 +209,12 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
                       <span className="block">{formatDay(p.paidOn, locale)}</span>
                       <span className="block truncate text-xs text-neutral-500">{p.advance ? tr("kept as their advance, for their next bills") : tr("for {bill}", { bill: p.old ? tr("Old balance") : p.billNo })}</span>
                     </span>
-                    <b className="shrink-0 tabular-nums text-emerald-800">{rs(p.amount)}</b>
+                    <span className="shrink-0 text-right">
+                      <b className="block tabular-nums text-emerald-800">{rs(p.amount)}</b>
+                      {p.advance?.undoable && can("payments.edit") && (
+                        <UndoAdvance id={p.advance.id} amount={p.amount} onUndone={async (text) => { setNote({ ok: true, text }); await reload(); nav.refresh(); }} onFail={setNote} />
+                      )}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -223,6 +228,26 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
 }
 
 /** An old balance in the unpaid list: no bill to open; undo while nothing was paid against it. */
+/** Money kept as an advance by mistake (₹5,000 typed for ₹500): undone while no bill has used it. */
+function UndoAdvance({ id, amount, onUndone, onFail }: { id: number; amount: number; onUndone: (text: string) => Promise<void>; onFail: (n: Note) => void }) {
+  const { tr } = useI18n();
+  const fail = useFailure();
+  const [busy, setBusy] = useState(false);
+  async function undo() {
+    if (!window.confirm(tr("Undo the {amount} kept as their advance? Use this only if it was entered by mistake: it counts as never received.", { amount: rs(amount) }))) return;
+    setBusy(true);
+    try {
+      await send(`/api/payments/advances/${id}/undo`, "POST", { reason: "Entered by mistake" }, `Undo advance ${id}`);
+      await onUndone(tr("The {amount} advance is undone.", { amount: rs(amount) }));
+    } catch (x) {
+      onFail(fail(x));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <button type="button" disabled={busy} onClick={() => void undo()} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="advance-undo">{tr("Undo")}</button>;
+}
+
 function OldBalanceRow({ o, canUndo, onUndone, onFail }: { o: CustomerStatementDTO["open"][number]; canUndo: boolean; onUndone: (text: string) => Promise<void>; onFail: (n: Note) => void }) {
   const { tr, locale } = useI18n();
   const fail = useFailure();

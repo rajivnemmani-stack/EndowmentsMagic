@@ -233,4 +233,7 @@ export const billing: Dictionary = {
   "Sent to the owner for approval (request #{id}). It takes effect once they approve.": "యజమాని ఆమోదానికి పంపబడింది (అభ్యర్థన #{id}). వారు ఆమోదించిన తర్వాత అమలవుతుంది.",
   "Only the owner can decide": "యజమాని మాత్రమే నిర్ణయించగలరు",
   "From their advance": "వారి అడ్వాన్స్ నుండి",
+  "Undo the {amount} kept as their advance? Use this only if it was entered by mistake: it counts as never received.": "వారి అడ్వాన్స్‌గా ఉంచిన {amount} రద్దు చేయాలా? పొరపాటున నమోదు చేస్తే మాత్రమే వాడండి: అది అందనట్టే లెక్క.",
+  "The {amount} advance is undone.": "{amount} అడ్వాన్స్ రద్దయింది.",
+  "A bill has already used part of this advance. Cancel that bill first.": "ఈ అడ్వాన్స్‌లో కొంత ఇప్పటికే ఒక బిల్లుకు వాడారు. ముందు ఆ బిల్లు రద్దు చేయండి.",
 };

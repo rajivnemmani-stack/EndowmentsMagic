@@ -251,6 +251,7 @@ const rs = (n: number) => `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("e
 /** A trader's stock: each product, how much he has, and what it cost him (owner only). */
 function PlainStockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]; data: Masters; itemType: ItemType; onOpen: (id: number) => void }) {
   const { lang, tr, unitLabel } = useI18n();
+  const canBuy = useSession().can("purchases.receive");
   const items = data.items.filter((i) => i.itemType === itemType && (i.active || rows.find((r) => r.itemId === i.id && r.onHand)));
   const byId = new Map(rows.map((r) => [r.itemId, r]));
   const showValue = rows.some((r) => r.value !== null);
@@ -274,7 +275,7 @@ function PlainStockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]
               <td className={`${td} font-medium`}>
                 {itemNames(it, lang).primary}
                 {/* billed more than the app knew of: it shows below zero until what was bought is entered */}
-                {r && r.onHand < 0 && <span className="block text-xs font-normal text-red-700" data-testid="stock-short">{tr("Sold more than was entered. Add what you bought.")}</span>}
+                {r && r.onHand < 0 && <span className="block text-xs font-normal text-red-700" data-testid="stock-short">{canBuy ? tr("Sold more than was entered. Add what you bought.") : tr("Sold more than was entered. Tell the owner what came in.")}</span>}
               </td>
               <td className={`${td} tabular whitespace-nowrap text-right font-semibold ${r && r.onHand < 0 ? "text-red-700" : ""}`} data-testid="on-hand">
                 {r?.onHand ? formatNumber(r.onHand, 3) : <span className="font-normal text-neutral-400">0</span>} <span className="text-xs font-normal text-neutral-500">{unitLabel(it.unit)}</span>

@@ -243,4 +243,10 @@ export const stock: Dictionary = {
   "Sold more than was entered. Add what you bought.": "నమోదు చేసిన దానికంటే ఎక్కువ అమ్మారు. మీరు కొన్నది నమోదు చేయండి.",
   "The owner sees this on their Home and says OK before the stock changes.": "యజమాని దీన్ని తమ హోమ్‌లో చూసి సరే అన్న తర్వాతే స్టాక్ మారుతుంది.",
   "Send to the owner": "యజమానికి పంపండి",
+  "If it was there on {day}, ask the owner to add it as opening stock.": "{day} నాడు సరుకు ఉండి ఉంటే, ప్రారంభ నిల్వగా చేర్చమని యజమానిని అడగండి.",
+  "If it was there on {day}, ask the owner to add it as opening stock. {rest}": "{day} నాడు సరుకు ఉండి ఉంటే, ప్రారంభ నిల్వగా చేర్చమని యజమానిని అడగండి. {rest}",
+  "Lower the quantity, or ask the owner to add what was bought.": "పరిమాణం తగ్గించండి, లేదా కొన్నది చేర్చమని యజమానిని అడగండి.",
+  "Lower the quantity, or ask the owner to add what was bought. {rest}": "పరిమాణం తగ్గించండి, లేదా కొన్నది చేర్చమని యజమానిని అడగండి. {rest}",
+  "Sold more than was entered. Tell the owner what came in.": "నమోదు చేసిన దానికంటే ఎక్కువ అమ్మారు. ఏం వచ్చిందో యజమానికి చెప్పండి.",
+  "If you do have it, save anyway: the stock will show below zero until the owner adds what was bought.": "సరుకు మీ దగ్గర ఉంటే, అయినా సేవ్ చేయండి: యజమాని కొన్నది నమోదు చేసే వరకు స్టాక్ సున్నా కంటే తక్కువగా చూపిస్తుంది.",
 };

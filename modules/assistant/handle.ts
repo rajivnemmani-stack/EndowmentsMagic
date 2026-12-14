@@ -245,7 +245,8 @@ async function ownerMessage(me: Actor, m: { inboxId: number; from: string; body:
       const total = shown.reduce((s, x) => s + x.qty * x.rate, 0);
       const st = await customerStatement(me.orgId, who.id);
       // what he confirms is what is saved: money they paid ahead pays it first
-      const fromAdvance = Math.min(total, st.advance);
+      // rounded as the saved bill is, so a match is a match
+      const fromAdvance = Math.round(Math.min(total, st.advance) * 100) / 100;
       const preview = billMessage({ lines: shown, total, fromAdvance, advanceLeft: Math.round((st.advance - fromAdvance) * 100) / 100 }, st.open.map((o) => o.balance)).replace(/\n\n?(?:Please make payment|Nothing to pay\. Thank you!)$/, "");
       const summary = `Bill to ${who.name}:\n${preview}\n\nReply YES to save${who.phone && who.whatsappOptIn ? " and send it to them" : ""}, NO to drop.`;
       await saveDraft(me, m, { kind: "bill", clientId: who.id, billDate: today, lines, fromAdvance }, summary);

@@ -24,8 +24,10 @@ export function ApprovalBell() {
   /** seen was sent for this opening; the list refreshes once it closes */
   const sent = useRef(false);
   const marked = useRef(false);
+  const openNow = useRef(false);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => {
+    openNow.current = false;
     setOpen(false);
     setSnap(null);
     sent.current = false;
@@ -46,6 +48,8 @@ export function ApprovalBell() {
     if (!shown.length) return;
     void sendNow("/api/approvals/seen", "POST", { ids: shown })
       .then(() => {
+        // closed before the answer came back: refresh the badge now
+        if (!openNow.current) return void window.dispatchEvent(new Event(APPROVALS_CHANGED));
         marked.current = true;
         // keep showing what was read, even if the list refreshes while open
         setSnap((cur) => cur ?? live);
@@ -56,6 +60,7 @@ export function ApprovalBell() {
   const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
   const toggle = () => {
     if (open) return close();
+    openNow.current = true;
     setSnap(live);
     setOpen(true);
   };

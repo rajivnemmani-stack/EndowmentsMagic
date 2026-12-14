@@ -99,6 +99,8 @@ export async function applyAdvances(tx: Tx, me: Actor, clientId: number): Promis
  * advance: money paid against the bill itself still blocks the cancel). Returns the amount given back.
  */
 export async function releaseAdvances(tx: Tx, me: Actor, dueId: number): Promise<number> {
+  // the due first, so two releases of it can't both give the same money back
+  await tx.select({ id: dues.id }).from(dues).where(and(eq(dues.id, dueId), eq(dues.orgId, me.orgId))).for("update");
   const live = and(eq(duePayments.dueId, dueId), isNotNull(duePayments.advanceId), isNull(duePayments.releasedAt));
   const rows = await tx.select().from(duePayments).where(live);
   if (!rows.length) return 0;

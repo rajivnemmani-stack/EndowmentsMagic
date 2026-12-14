@@ -483,8 +483,10 @@ test("staff: damaged stock waits for the owner's OK on Home; the owner's own goe
   await page.getByTestId("ap-bell").click();
   await expect(page.getByRole("menu").getByRole("menuitem")).toHaveCount(5);
   await expect.poll(async () => (await getJson(s.r, "/api/approvals/summary")).summary.decided).toBe(1);
-  // the answers stay on screen while he reads them
-  await page.waitForTimeout(500);
+  // the answers stay on screen while he reads them, even when the list refreshes
+  const refreshed = page.waitForResponse((r) => r.url().includes("/api/approvals/summary"));
+  await page.evaluate(() => window.dispatchEvent(new Event("tp-approvals-changed")));
+  await refreshed;
   await expect(page.getByRole("menu").getByRole("menuitem")).toHaveCount(5);
   await page.reload();
   await expect(page.getByTestId("ap-badge")).toHaveText("1");

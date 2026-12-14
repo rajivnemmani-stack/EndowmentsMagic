@@ -82,6 +82,17 @@ export async function photographFilledForm(
   if (!(await page.locator(".form-page .abs > div[style*='inset']").count()) && Object.keys(values).length)
     throw new Error("form fill was wiped by a re-render");
   await page.setViewportSize({ width: 1000, height: 1250 });
+  // after the resize the page lays out again: measure only once fonts are in and the form holds still,
+  // else the crop is taken from the old position and cuts off the corner squares
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.waitForFunction(
+    () =>
+      new Promise<boolean>((done) => {
+        const at = () => JSON.stringify((document.querySelector(".form-page") as HTMLElement).getBoundingClientRect());
+        const first = at();
+        requestAnimationFrame(() => requestAnimationFrame(() => done(at() === first)));
+      }),
+  );
   const box = (await page.locator(".form-page").first().boundingBox())!;
   if (opts.cropToTable) {
     // like the user's cropped scan: header + table only, page corners out of frame

@@ -255,6 +255,8 @@ export async function receiveFromCustomer(tx: Tx, me: Actor, input: z.infer<type
   if (order.some((d) => d === null)) throw new ApiError(422, "bad_due", "One of the bills is not open for this customer");
   const owed = r2(order.reduce((s, d) => s + Number(d!.amount) - Number(d!.paid), 0));
   if (input.dueIds?.length && input.amount > owed + 0.001) throw new ApiError(422, "too_much", `The customer owes only ₹${owed} on those bills`);
+  // without what the screen showed (an older app, another caller), more than they owe is refused as before
+  if (input.owedWas == null && input.amount > owed + 0.001) throw new ApiError(422, "too_much", `The customer owes only ₹${owed}`);
   if (input.owedWas != null && !input.dueIds?.length && input.amount > owed + 0.001 && Math.abs(owed - input.owedWas) > 0.001)
     throw new ApiError(409, "owed_changed", `What they owe changed just now: it is ₹${owed}, not ₹${r2(input.owedWas)}. Was this money already entered? Check and enter it again.`);
   let left = r2(input.amount);

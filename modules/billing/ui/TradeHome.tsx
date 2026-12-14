@@ -191,12 +191,14 @@ function WaitingForOk({ onDecided }: { onDecided: () => void }) {
     };
   }, [reload]);
   const asked = data?.requests ?? [];
-  if (!asked.length) return null;
+  // an OK that could not go through (say the stock was sold meanwhile) says why, even once the list is empty
+  if (!asked.length && !err) return null;
   async function decide(id: number, approve: boolean) {
     setBusy(id);
     setErr(null);
     try {
-      await sendNow(`/api/approvals/${id}/decide`, "POST", { approve, note: null });
+      const r = await sendNow<{ request: { status: string; error: string | null } }>(`/api/approvals/${id}/decide`, "POST", { approve, note: null });
+      if (r?.request.status === "failed") setErr(tr("It could not be done: {reason}", { reason: tr(r.request.error ?? "") }));
       await reload();
       window.dispatchEvent(new Event(APPROVALS_CHANGED));
       onDecided();
@@ -209,7 +211,7 @@ function WaitingForOk({ onDecided }: { onDecided: () => void }) {
   const field = (a: Asked, k: string) => a.after?.find(([key]) => key === k)?.[1] ?? null;
   return (
     <section className="rounded-xl border border-amber-300 bg-amber-50" data-testid="home-asked">
-      <h2 className="border-b border-amber-200 px-4 py-2 text-sm font-semibold text-amber-900">{tr("Waiting for your OK")}</h2>
+      {asked.length > 0 && <h2 className="border-b border-amber-200 px-4 py-2 text-sm font-semibold text-amber-900">{tr("Waiting for your OK")}</h2>}
       <ul className="divide-y divide-amber-200">
         {asked.map((a) => {
           const product = field(a, "Product");
@@ -233,7 +235,12 @@ function WaitingForOk({ onDecided }: { onDecided: () => void }) {
           );
         })}
       </ul>
-      {err && <p role="alert" className="px-4 pb-3 text-sm text-red-700">{err}</p>}
+      {err && (
+        <div className={`flex items-start gap-3 px-4 ${asked.length ? "pb-3" : "py-3"}`}>
+          <p role="alert" className="min-w-0 flex-1 text-sm text-red-700">{err}</p>
+          <button type="button" onClick={() => setErr(null)} className="shrink-0 text-sm text-neutral-600 underline" data-testid="asked-dismiss">{tr("OK")}</button>
+        </div>
+      )}
     </section>
   );
 }

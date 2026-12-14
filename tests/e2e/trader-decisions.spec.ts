@@ -254,8 +254,12 @@ test("money from a customer who owes nothing is kept as their advance", async ({
   expect((await getJson(s.r, "/api/bills/home")).month.received).toBe(0);
   await expect(page.getByTestId("customer-sheet").getByTestId("customer-payments")).toHaveCount(0);
 
+  const cash = (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id;
+  // a caller that doesn't say what it showed as owed (an older app) can't make an advance
+  const blind = await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 100, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null } });
+  expect(blind.status()).toBe(422);
   // once a bill has used an advance, it can't be undone (the bill would have to go first)
-  await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 100, paidOn: todayIST(), cashAccountId: (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id, instrumentRef: null, dueIds: null } });
+  expect((await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 100, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, owedWas: 0 } })).ok()).toBeTruthy();
   await billApi(s, 2);
   const st = (await getJson(s.r, `/api/bills/customers/${s.customerId}`)).statement as { payments: { advance: { id: number; undoable: boolean } | null }[] };
   const adv = st.payments.find((p) => p.advance)!.advance!;
@@ -269,7 +273,7 @@ test("an old balance typed by mistake while they have an advance can still be un
   const s = await newShop(page);
   const sheet = page.getByTestId("customer-sheet");
   const cash = (await getJson(s.r, "/api/bills/setup")).cashAccounts[0].id;
-  expect((await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 2000, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null } })).ok()).toBeTruthy();
+  expect((await s.r.post(`/api/bills/customers/${s.customerId}/receive`, { data: { amount: 2000, paidOn: todayIST(), cashAccountId: cash, instrumentRef: null, dueIds: null, owedWas: 0 } })).ok()).toBeTruthy();
   const old = (amount: number) => s.r.post(`/api/bills/customers/${s.customerId}/old-balance`, { data: { amount, asOn: addDays(todayIST(), -10), note: null } });
 
   // ₹1,000: the advance pays all of it, so it leaves the unpaid list, but it is still there to undo
@@ -313,7 +317,7 @@ test("opening stock typed wrong after a short sale can still be undone; money ca
 
   // money from a customer dated next week is refused, even when it would all be an advance
   const s2 = await newShop(page);
-  const ahead = await s2.r.post(`/api/bills/customers/${s2.customerId}/receive`, { data: { amount: 500, paidOn: addDays(todayIST(), 7), cashAccountId: (await getJson(s2.r, "/api/bills/setup")).cashAccounts[0].id, instrumentRef: null, dueIds: null } });
+  const ahead = await s2.r.post(`/api/bills/customers/${s2.customerId}/receive`, { data: { amount: 500, paidOn: addDays(todayIST(), 7), cashAccountId: (await getJson(s2.r, "/api/bills/setup")).cashAccounts[0].id, instrumentRef: null, dueIds: null, owedWas: 0 } });
   expect(ahead.status()).toBe(422);
   expect(await statement(s2)).toMatchObject({ advance: 0, received: 0 });
 });
@@ -434,6 +438,20 @@ test("staff: damaged stock waits for the owner's OK on Home; the owner's own goe
   await f.getByRole("button", { name: "Take out of stock" }).click();
   await expect(page.getByRole("status")).toHaveText(`✓ 1 pcs ${s.product} taken out of stock.`);
   expect(await onHand(s)).toBe(7);
+
+  // Ravi asks for 7, but 5 are sold before the owner says OK: he is told why nothing changed
+  await asStaff();
+  await staffDamaged("7");
+  await asOwner();
+  await billApi(s, 5);
+  await page.goto("/bills");
+  await asked.getByTestId("asked-ok").click();
+  await expect(asked.getByRole("alert")).toContainText("It could not be done:");
+  await expect(asked.getByRole("alert")).toContainText(`Only 2 pcs of ${s.product}`);
+  await shot(page, "owner-ok-failed");
+  expect(await onHand(s)).toBe(2);
+  await asked.getByTestId("asked-dismiss").click();
+  await expect(asked).toHaveCount(0);
 });
 
 test("on WhatsApp: a bill for more than the stock goes through with a note; money beyond what is owed is kept as an advance", async ({ page }) => {

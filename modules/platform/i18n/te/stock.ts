@@ -249,4 +249,5 @@ export const stock: Dictionary = {
   "Lower the quantity, or ask the owner to add what was bought. {rest}": "పరిమాణం తగ్గించండి, లేదా కొన్నది చేర్చమని యజమానిని అడగండి. {rest}",
   "Sold more than was entered. Tell the owner what came in.": "నమోదు చేసిన దానికంటే ఎక్కువ అమ్మారు. ఏం వచ్చిందో యజమానికి చెప్పండి.",
   "If you do have it, save anyway: the stock will show below zero until the owner adds what was bought.": "సరుకు మీ దగ్గర ఉంటే, అయినా సేవ్ చేయండి: యజమాని కొన్నది నమోదు చేసే వరకు స్టాక్ సున్నా కంటే తక్కువగా చూపిస్తుంది.",
+  "It could not be done: {reason}": "అది చేయలేకపోయాం: {reason}",
 };

@@ -297,28 +297,43 @@ export async function approvalSummary(me: Actor): Promise<ApprovalSummaryDTO> {
   const decideIn = entitiesDeciding(me);
   const todo = and(inArray(approvalRequests.orgId, nonEmpty(decideIn)), eq(approvalRequests.status, "pending"), ne(approvalRequests.requestedBy, me.id));
   const mine = eq(approvalRequests.requestedBy, me.id);
-  const [[toDecide], [decided], [waiting], latest] = await Promise.all([
-    db.select({ n: count() }).from(approvalRequests).where(todo),
-    db.select({ n: count() }).from(approvalRequests).where(and(mine, notInArray(approvalRequests.status, ["pending", "applying"]), isNull(approvalRequests.requesterSeenAt))),
-    db.select({ n: count() }).from(approvalRequests).where(and(mine, inArray(approvalRequests.status, ["pending", "applying"]))),
+  const items = (where: ReturnType<typeof and>, answersFirst: boolean) =>
     db
       .select({ id: approvalRequests.id, title: approvalRequests.title, entityName: organizations.name, requestedByName: approvalRequests.requestedByName, requestedAt: approvalRequests.requestedAt, status: approvalRequests.status })
       .from(approvalRequests)
       .innerJoin(organizations, eq(organizations.id, approvalRequests.orgId))
-      .where(decideIn.length ? todo : and(mine, isNull(approvalRequests.requesterSeenAt)))
-      .orderBy(desc(approvalRequests.id))
-      .limit(5),
+      .where(where)
+      // for the maker, answers first (they are the news; waiting ones mustn't push them off the list)
+      .orderBy(...(answersFirst ? [sql`case when ${approvalRequests.status} in ('pending', 'applying') then 1 else 0 end`] : []), desc(approvalRequests.id))
+      .limit(5);
+  const myUnseen = and(mine, isNull(approvalRequests.requesterSeenAt));
+  const [[toDecide], [decided], [waiting], latest, mineOwn] = await Promise.all([
+    db.select({ n: count() }).from(approvalRequests).where(todo),
+    db.select({ n: count() }).from(approvalRequests).where(and(mine, notInArray(approvalRequests.status, ["pending", "applying"]), isNull(approvalRequests.requesterSeenAt))),
+    db.select({ n: count() }).from(approvalRequests).where(and(mine, inArray(approvalRequests.status, ["pending", "applying"]))),
+    decideIn.length ? items(todo, false) : items(myUnseen, true),
+    // the same list as latest when they decide nowhere: not queried twice
+    decideIn.length ? items(myUnseen, true) : null,
   ]);
-  return { toDecide: toDecide.n, decided: decided.n, waiting: waiting.n, latest: latest.map((l) => ({ ...l, requestedAt: l.requestedAt.toISOString() })) };
+  const iso = (l: (typeof latest)[number]) => ({ ...l, requestedAt: l.requestedAt.toISOString() });
+  return { toDecide: toDecide.n, decided: decided.n, waiting: waiting.n, latest: latest.map(iso), mine: (mineOwn ?? latest).map(iso) };
 }
 
-/** The maker has seen the decisions on their requests. */
-export async function markSeen(me: Actor): Promise<void> {
+/** The maker has seen the decisions on their requests: all of them, or only those shown (the bell lists a few). */
+export async function markSeen(me: Actor, ids?: number[]): Promise<void> {
+  if (ids && !ids.length) return;
   const db = await getDb();
   await db
     .update(approvalRequests)
     .set({ requesterSeenAt: sql`now()` })
-    .where(and(eq(approvalRequests.requestedBy, me.id), isNull(approvalRequests.requesterSeenAt), notInArray(approvalRequests.status, ["pending", "applying"])));
+    .where(
+      and(
+        eq(approvalRequests.requestedBy, me.id),
+        isNull(approvalRequests.requesterSeenAt),
+        notInArray(approvalRequests.status, ["pending", "applying"]),
+        ids ? inArray(approvalRequests.id, ids) : undefined,
+      ),
+    );
 }
 
 /** `in ()` is invalid SQL; -1 matches nothing. */

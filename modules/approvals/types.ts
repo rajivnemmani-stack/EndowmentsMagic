@@ -49,7 +49,19 @@ export interface ApprovalSummaryDTO {
   decided: number;
   /** my requests still waiting */
   waiting: number;
-  latest: { id: number; title: string; entityName: string; requestedByName: string; requestedAt: string; status: ApprovalStatus }[];
+  /** for a decider, the newest waiting for them; for anyone else, their own unseen (answers first) */
+  latest: SummaryItem[];
+  /** always their own unseen requests, answers first (a shop's staff bell, even for someone who decides elsewhere) */
+  mine: SummaryItem[];
+}
+
+export interface SummaryItem {
+  id: number;
+  title: string;
+  entityName: string;
+  requestedByName: string;
+  requestedAt: string;
+  status: ApprovalStatus;
 }
 
 /** What a gated API call answers when the change was sent for approval instead of done. */

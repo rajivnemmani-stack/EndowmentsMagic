@@ -12,7 +12,7 @@ import { findClientByPhone, listClients } from "@/modules/parties";
 import { creditScores, receiveFromCustomer, setPromise } from "@/modules/payments";
 import { ApiError, getDb, getOrg } from "@/modules/platform";
 import { organizations, tenants } from "@/modules/platform/schema";
-import { formatRupees, todayIST } from "@/modules/platform/client";
+import { formatRupees, q3, r2, todayIST } from "@/modules/platform/client";
 import { assistantDrafts } from "./schema";
 import { bestName, type ItemLine, parseCustomer, parseOwner } from "./parse";
 
@@ -49,7 +49,7 @@ const HELP = [
   "I read it back first. Reply YES to save, NO to drop it.",
 ].join("\n");
 
-type BillDraft = { kind: "bill"; clientId: number; billDate: string; lines: { itemId: number; qty: number; rate: number | null }[] };
+type BillDraft = { kind: "bill"; clientId: number; billDate: string; lines: { itemId: number; qty: number; rate: number | null }[]; /** what the draft said: the total, their advance free for it (after older dues), what it pays */ total?: number; advanceFree?: number; fromAdvance?: number };
 type PaymentDraft = { kind: "payment"; clientId: number; amount: number; paidOn: string; cashAccountId: number; balanceWas?: number };
 type Draft = BillDraft | PaymentDraft;
 
@@ -242,13 +242,23 @@ async function ownerMessage(me: Actor, m: { inboxId: number; from: string; body:
         shown.push({ name: hit.item.name, qty: l.qty, unit: hit.item.unit, rate: rate ?? 0 });
       }
       if (problems.length) return (await say(`Can't make this bill:\n${problems.join("\n")}`), "bill problems");
-      const total = shown.reduce((s, x) => s + x.qty * x.rate, 0);
+      // worked out as the saved bill is (qty to 3 places, rate and total to 2)
+      const total = r2(shown.reduce((s, x) => s + q3(x.qty) * r2(x.rate), 0));
       const st = await customerStatement(me.orgId, who.id);
       // what he confirms is what is saved: money they paid ahead pays it first
-      const fromAdvance = Math.min(total, st.advance);
-      const preview = billMessage({ lines: shown, total, fromAdvance, advanceLeft: Math.round((st.advance - fromAdvance) * 100) / 100 }, st.open.map((o) => o.balance)).replace(/\n\n?(?:Please make payment|Nothing to pay\. Thank you!)$/, "");
+      // their advance pays older open dues first, oldest first (as applyAdvances does), then this bill
+      let advance = st.advance;
+      const earlier = st.open
+        .map((o) => {
+          const used = Math.min(advance, o.balance);
+          advance = r2(advance - used);
+          return r2(o.balance - used);
+        })
+        .filter((b) => b > 0);
+      const fromAdvance = r2(Math.min(total, advance));
+      const preview = billMessage({ lines: shown, total, fromAdvance, advanceLeft: r2(advance - fromAdvance) }, earlier).replace(/\n\n?(?:Please make payment|Nothing to pay\. Thank you!)$/, "");
       const summary = `Bill to ${who.name}:\n${preview}\n\nReply YES to save${who.phone && who.whatsappOptIn ? " and send it to them" : ""}, NO to drop.`;
-      await saveDraft(me, m, { kind: "bill", clientId: who.id, billDate: today, lines }, summary);
+      await saveDraft(me, m, { kind: "bill", clientId: who.id, billDate: today, lines, total, advanceFree: advance, fromAdvance }, summary);
       return "bill draft";
     }
   }
@@ -279,6 +289,14 @@ async function confirmDraft(me: Actor, d: Draft): Promise<string> {
     const shortNote = r.short.map((s) => `\nNote: only ${s.had} ${s.unit} of ${s.name} was in stock. Stock shows below zero until you add what you bought.`).join("");
     const st = await customerStatement(me.orgId, d.clientId);
     const client = (await listClients(me.orgId)).find((x) => x.id === d.clientId);
+    // something changed between the draft and his YES: say what really happened (not guessing why)
+    const totalNote = d.total !== undefined && Math.abs(r.total - d.total) > 0.001 ? `\nNote: the bill came to ${formatRupees(r.total)}. The draft said ${formatRupees(d.total)}.` : "";
+    // the advance part, against what the draft's advance would pay on this total
+    const expected = d.advanceFree !== undefined ? r2(Math.min(r.total, d.advanceFree)) : d.fromAdvance;
+    const advNote =
+      expected !== undefined && Math.abs(r.fromAdvance - expected) > 0.001
+        ? `\nNote: their advance paid ${formatRupees(r.fromAdvance)} of this bill${d.fromAdvance !== undefined ? `. The draft said ${formatRupees(d.fromAdvance)}` : ""}.`
+        : "";
     let sent = "";
     if (client?.phone && client.whatsappOptIn) {
       const saved = await getBill(me.orgId, r.id);
@@ -296,7 +314,7 @@ async function confirmDraft(me: Actor, d: Draft): Promise<string> {
       });
       sent = `\nSent to ${client.name}.`;
     }
-    return `Saved ${r.docNo}: ${formatRupees(r.total)}.\n${st.client.name} now ${standing(st)}.${sent}${shortNote}`;
+    return `Saved ${r.docNo}: ${formatRupees(r.total)}.\n${st.client.name} now ${standing(st)}.${sent}${shortNote}${totalNote}${advNote}`;
   }
   const r = await db.transaction((tx) => receiveFromCustomer(tx, me, { clientId: d.clientId, paidOn: d.paidOn, amount: d.amount, cashAccountId: d.cashAccountId, instrumentRef: null, dueIds: null, balanceWas: d.balanceWas ?? null }));
   const st = await customerStatement(me.orgId, d.clientId);

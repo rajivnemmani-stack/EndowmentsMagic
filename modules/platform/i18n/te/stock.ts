@@ -81,6 +81,10 @@ export const stock: Dictionary = {
   "Reason / where it went (optional)": "కారణం / ఎక్కడికి వెళ్ళింది (ఐచ్ఛికం)",
   "Take out of stock": "నిల్వ నుండి తీయి",
   "Sold at counter": "కౌంటర్‌లో అమ్మారు",
+  "Try again": "మళ్ళీ ప్రయత్నించండి",
+  "Couldn't load the stock. Check the connection and try again.": "నిల్వ చూపించలేకపోయాం. కనెక్షన్ చూసి మళ్ళీ ప్రయత్నించండి.",
+  "✓ {qty} {unit} {name} taken out of stock.": "✓ {qty} {unit} {name} నిల్వ నుండి తీసివేశారు.",
+  "What happened, e.g. broken, given free (optional)": "ఏమైంది, ఉదా. పగిలింది, ఉచితంగా ఇచ్చారు (ఐచ్ఛికం)",
   "✓ {qty} {unit} {name} taken out of stock (oldest expiry first).": "✓ {qty} {unit} {name} నిల్వ నుండి తీసుకున్నారు (ముందు గడువు ముగిసేది ముందు).",
   // ---- lots drawer ----
   "{name} — lots": "{name} - లాట్లు",

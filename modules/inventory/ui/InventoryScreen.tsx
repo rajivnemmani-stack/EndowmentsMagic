@@ -58,15 +58,24 @@ function Inventory() {
   const [view, setView] = useState<"product" | "batch">("product");
   const [version, setVersion] = useState(0);
 
+  const [loadFailed, setLoadFailed] = useState(false);
   const refresh = useCallback(async () => {
     const types: ItemType[] = ["finished_good", "raw_material", "packing_material"];
-    const [a, b, c, e] = await Promise.all([
-      ...types.map((t) => fetch(`/api/inventory/stock?type=${t}`).then((r) => r.json())),
-      fetch("/api/inventory/lots?expired=1").then((r) => r.json()),
-    ]);
-    setStock({ finished_good: a.stock ?? [], raw_material: b.stock ?? [], packing_material: c.stock ?? [] });
-    setExpired(e.lots ?? []);
-    setVersion((v) => v + 1);
+    const json = async (url: string) => {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(String(r.status));
+      return r.json();
+    };
+    try {
+      const [a, b, c, e] = await Promise.all([...types.map((t) => json(`/api/inventory/stock?type=${t}`)), json("/api/inventory/lots?expired=1")]);
+      setStock({ finished_good: a.stock ?? [], raw_material: b.stock ?? [], packing_material: c.stock ?? [] });
+      setExpired(e.lots ?? []);
+      setLoadFailed(false);
+      setVersion((v) => v + 1);
+    } catch {
+      // offline or the server failed: say so, with a way to try again, never an endless shimmer
+      setLoadFailed(true);
+    }
   }, []);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
@@ -88,7 +97,9 @@ function Inventory() {
   const plain = trade && !!data && version > 0 && expired.length === 0
     && !data.items.some((i) => i.itemType === "finished_good" && i.shelfLifeDays !== null)
     && !(stock.finished_good ?? []).some((r) => r.nextExpiry !== null);
-  const shownTabs = plain ? tabs.filter((t) => t.key !== "expired") : tabs;
+  const loaded = !!data && version > 0;
+  // a trader never sees the Expired tab flash up before the stock has loaded
+  const shownTabs = plain || (trade && !loaded) ? tabs.filter((t) => t.key !== "expired") : tabs;
   // the last expired lot written off: the Expired tab goes, so go back to the stock
   if (plain && tab === "expired") setTab("finished_good");
   const isItemTab = tab !== "expired" && tab !== "history";
@@ -131,7 +142,7 @@ function Inventory() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto">
-        {data && isItemTab && !plain && (
+        {loaded && isItemTab && !plain && (
           <div className="flex items-center gap-1 border-b border-neutral-200 bg-white px-4 py-1.5 text-sm" role="radiogroup" aria-label={tr("View")}>
             {(["product", "batch"] as const).map((v) => (
               <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)} data-testid={`inv-view-${v}`}
@@ -141,7 +152,14 @@ function Inventory() {
             ))}
           </div>
         )}
-        {!data ? null : isItemTab && plain ? (
+        {!loaded && isItemTab && loadFailed ? (
+          <div role="alert" className="m-4 flex flex-wrap items-center gap-3 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+            {tr("Couldn't load the stock. Check the connection and try again.")}
+            <button type="button" onClick={() => void refresh()} className="rounded border border-red-300 bg-white px-3 py-1 font-semibold">{tr("Try again")}</button>
+          </div>
+        ) : !data || (!loaded && isItemTab) ? (
+          <div className="space-y-2 p-4" aria-busy>{[0, 1, 2].map((i) => <div key={i} className="h-9 animate-pulse rounded bg-white" />)}</div>
+        ) : isItemTab && plain ? (
           <PlainStockTable rows={stock[tab] ?? []} data={data} itemType={tab} onOpen={setLotsFor} />
         ) : isItemTab && view === "batch" ? (
           <BatchTable key={`${tab}-${version}`} data={data} itemType={tab} onOpen={setLotsFor} />
@@ -683,7 +701,11 @@ function ProduceDialog({ data, onClose, onDone }: { data: Masters; onClose: () =
 function IssueDialog({ data, itemType, stock, onClose, onDone }: { data: Masters; itemType: ItemType; stock: StockRowDTO[]; onClose: () => void; onDone: (t: string) => Promise<void> }) {
   const { tr, lang, unitLabel } = useI18n();
   const today = todayIST();
-  const [f, setF, clear] = useDraft(`issue.${itemType}`, { itemId: 0, qty: "", date: today, note: itemType === "finished_good" ? "Sold at counter" : "" });
+  const { trade } = useBusiness();
+  // a trader takes stock out only when it is damaged or given free; he sells through bills
+  const [draft, setF, clear] = useDraft(`issue.${itemType}`, { itemId: 0, qty: "", date: today, note: itemType === "finished_good" && !trade ? "Sold at counter" : "" });
+  // (a draft saved before a trader's own wording may still hold the temple's default)
+  const f = trade && draft.note === "Sold at counter" ? { ...draft, note: "" } : draft;
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const items = data.items.filter((i) => i.itemType === itemType && (stock.find((s) => s.itemId === i.id)?.onHand ?? 0) > 0);
@@ -699,13 +721,13 @@ function IssueDialog({ data, itemType, stock, onClose, onDone }: { data: Masters
       { itemId: f.itemId, qty: Number(f.qty), date: f.date, note: f.note || null },
       `Issued ${f.qty} ${it?.unit} ${it?.name}`,
       async (t) => { clear(); await onDone(t); },
-      () => tr("✓ {qty} {unit} {name} taken out of stock (oldest expiry first).", { qty: f.qty, unit: it ? unitLabel(it.unit) : "", name: it ? itemNames(it, lang).primary : "" }),
+      () => tr(trade && it?.shelfLifeDays == null ? "✓ {qty} {unit} {name} taken out of stock." : "✓ {qty} {unit} {name} taken out of stock (oldest expiry first).", { qty: f.qty, unit: it ? unitLabel(it.unit) : "", name: it ? itemNames(it, lang).primary : "" }),
     );
     setErr(error);
     setBusy(false);
   }
   return (
-    <Modal title={itemType === "finished_good" ? tr("Sold / given out") : tr("Issue / use")} onClose={onClose}>
+    <Modal title={trade ? tr("Damaged / given free") : itemType === "finished_good" ? tr("Sold / given out") : tr("Issue / use")} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4" data-testid="issue-form">
         <label className="block text-sm"><span className="mb-1 block font-medium">{tr("Which item?")}</span>
           <ItemSelect items={items} value={f.itemId} onChange={(id) => setF({ ...f, itemId: id })} testid="issue-item" />
@@ -723,7 +745,7 @@ function IssueDialog({ data, itemType, stock, onClose, onDone }: { data: Masters
             <input type="date" required max={today} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} className={field} />
           </label>
         </div>
-        <input value={f.note === "Sold at counter" ? tr(f.note) : f.note} onChange={(e) => setF({ ...f, note: e.target.value })} className={field} placeholder={tr("Reason / where it went (optional)")} />
+        <input value={f.note === "Sold at counter" ? tr(f.note) : f.note} onChange={(e) => setF({ ...f, note: e.target.value })} className={field} placeholder={trade ? tr("What happened, e.g. broken, given free (optional)") : tr("Reason / where it went (optional)")} />
         {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
         <button type="submit" disabled={busy || !f.itemId || !(Number(f.qty) > 0) || Number(f.qty) > available} className={big}>{tr("Take out of stock")}</button>
       </form>

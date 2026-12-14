@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 import { useApprovalSummary } from "@/modules/approvals/client";
 import { useBusiness, useSession } from "@/modules/identity/client";
-import { APPROVALS_CHANGED, formatDateTime, useI18n } from "@/modules/platform/client";
+import { APPROVALS_CHANGED, formatDateTime, sendNow, useI18n } from "@/modules/platform/client";
 import { useDismiss } from "./useDismiss";
 
 /**
@@ -25,10 +25,12 @@ export function ApprovalBell() {
   const decider = can("approvals.decide") || (shop && can("users.manage"));
   const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
   const toggle = () => {
-    // in a shop, staff read the owner's answers right here: opening the bell is seeing them
-    if (!open && shop && !decider && s?.decided)
-      void fetch("/api/approvals/seen", { method: "POST" })
-        .then((r) => r.ok && window.dispatchEvent(new Event(APPROVALS_CHANGED)))
+    // in a shop, staff read the owner's answers right here: opening the bell is seeing the ones it shows
+    // (any more come up next time)
+    const shown = (s?.latest ?? []).filter((l) => l.status !== "pending" && l.status !== "applying").map((l) => l.id);
+    if (!open && shop && !decider && shown.length)
+      void sendNow("/api/approvals/seen", "POST", { ids: shown })
+        .then(() => window.dispatchEvent(new Event(APPROVALS_CHANGED)))
         .catch(() => null);
     setOpen((v) => !v);
   };

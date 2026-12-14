@@ -99,14 +99,16 @@ export async function applyAdvances(tx: Tx, me: Actor, clientId: number): Promis
  * advance: money paid against the bill itself still blocks the cancel). Returns the amount given back.
  */
 export async function releaseAdvances(tx: Tx, me: Actor, dueId: number): Promise<number> {
-  const rows = await tx.select().from(duePayments).where(and(eq(duePayments.dueId, dueId), isNotNull(duePayments.advanceId)));
+  const live = and(eq(duePayments.dueId, dueId), isNotNull(duePayments.advanceId), isNull(duePayments.releasedAt));
+  const rows = await tx.select().from(duePayments).where(live);
   if (!rows.length) return 0;
   let back = 0;
   for (const r of rows) {
     await tx.update(customerAdvances).set({ used: sql`${customerAdvances.used} - ${r.amount}` }).where(eq(customerAdvances.id, r.advanceId!));
     back = r2(back + Number(r.amount));
   }
-  await tx.delete(duePayments).where(and(eq(duePayments.dueId, dueId), isNotNull(duePayments.advanceId)));
+  // kept, marked released: when the advance paid this bill stays on record
+  await tx.update(duePayments).set({ releasedAt: sql`now()` }).where(live);
   const [d] = await tx.select().from(dues).where(and(eq(dues.id, dueId), eq(dues.orgId, me.orgId))).for("update");
   const paid = r2(Number(d.paid) - back);
   await tx.update(dues).set({ paid: String(paid), status: paid <= 0 ? "open" : "part_paid", updatedBy: me.username, updatedAt: sql`now()` }).where(eq(dues.id, dueId));

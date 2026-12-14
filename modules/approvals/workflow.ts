@@ -312,13 +312,21 @@ export async function approvalSummary(me: Actor): Promise<ApprovalSummaryDTO> {
   return { toDecide: toDecide.n, decided: decided.n, waiting: waiting.n, latest: latest.map((l) => ({ ...l, requestedAt: l.requestedAt.toISOString() })) };
 }
 
-/** The maker has seen the decisions on their requests. */
-export async function markSeen(me: Actor): Promise<void> {
+/** The maker has seen the decisions on their requests: all of them, or only those shown (the bell lists a few). */
+export async function markSeen(me: Actor, ids?: number[]): Promise<void> {
+  if (ids && !ids.length) return;
   const db = await getDb();
   await db
     .update(approvalRequests)
     .set({ requesterSeenAt: sql`now()` })
-    .where(and(eq(approvalRequests.requestedBy, me.id), isNull(approvalRequests.requesterSeenAt), notInArray(approvalRequests.status, ["pending", "applying"])));
+    .where(
+      and(
+        eq(approvalRequests.requestedBy, me.id),
+        isNull(approvalRequests.requesterSeenAt),
+        notInArray(approvalRequests.status, ["pending", "applying"]),
+        ids ? inArray(approvalRequests.id, ids) : undefined,
+      ),
+    );
 }
 
 /** `in ()` is invalid SQL; -1 matches nothing. */

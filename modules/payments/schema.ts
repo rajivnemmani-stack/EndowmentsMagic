@@ -120,6 +120,8 @@ export const duePayments = pgTable(
     instrumentRef: varchar("instrument_ref", { length: 60 }),
     /** paid out of the customer's advance (its receipt was booked when the advance came in) */
     advanceId: integer("advance_id").references(() => customerAdvances.id),
+    /** its bill was cancelled and the money went back to the advance: kept as history, counted nowhere */
+    releasedAt: timestamp("released_at", { withTimezone: true }),
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

@@ -469,6 +469,22 @@ test("staff: damaged stock waits for the owner's OK on Home; the owner's own goe
   await expect(page.getByTestId("ap-bell")).toBeVisible();
   await expect(page.getByTestId("ap-badge")).toHaveCount(0);
 
+  // six answers at once: the bell shows five, and only those count as seen; the sixth stays new
+  for (let i = 1; i <= 6; i++) {
+    const r = await s.r.post("/api/inventory/issue", { data: { itemId: s.productId, qty: 0.1 * i, date: todayIST(), note: `batch ${i}` }, headers: { "Idempotency-Key": `six-${s.tag}-${i}` } });
+    expect(r.status(), await r.text()).toBe(202);
+  }
+  await asOwner();
+  const six = ((await getJson(s.r, "/api/approvals?box=todo")).requests as { id: number }[]).slice(0, 6);
+  for (const r of six) expect((await s.r.post(`/api/approvals/${r.id}/decide`, { data: { approve: false, note: null } })).ok()).toBeTruthy();
+  await asStaff();
+  expect((await getJson(s.r, "/api/approvals/summary")).summary.decided).toBe(6);
+  await page.goto("/bills");
+  await page.getByTestId("ap-bell").click();
+  await expect.poll(async () => (await getJson(s.r, "/api/approvals/summary")).summary.decided).toBe(1);
+  await page.reload();
+  await expect(page.getByTestId("ap-badge")).toHaveText("1");
+
   // another one, and he says Not OK: nothing changes
   await staffDamaged("3");
   await asOwner();
@@ -547,6 +563,15 @@ test("on WhatsApp: a bill for more than the stock goes through with a note; mone
   expect(toThem.body).toContain("Paid from your advance 60 rs");
   expect(toThem.body).toContain("Advance left for your next bill 40 rs");
   expect(toThem.body).not.toContain("Please make payment");
+
+  // the advance changes between the draft and YES (another bill used it): the reply says what really happened
+  expect(await say(`bill ${ganesh}: 2 Kumkum ${s.tag}`)).toContain("Paid from your advance 40 rs");
+  const gid = ((await getJson(s.r, "/api/clients")).clients as { id: number; name: string }[]).find((c) => c.name === ganesh)!.id;
+  const other = await s.r.post("/api/bills", { data: { clientId: gid, billDate: todayIST(), dueDate: null, notes: null, lines: [{ itemId: s.productId, qty: 1, rate: null }], allowShort: true } });
+  expect(other.ok(), await other.text()).toBeTruthy();
+  const changed = await say("YES");
+  expect(changed).toContain("Note: their advance paid ₹10.00 of it, not ₹40.00 as in the draft");
+  expect(changed).toContain("as in the draft (it changed meanwhile).");
 
   // the same money entered twice: he drafts "paid" on WhatsApp, staff enter it in the app first;
   // his YES is refused instead of turning it into a second, made-up advance

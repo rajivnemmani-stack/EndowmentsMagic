@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Actor } from "@/modules/identity";
 import { amount, ApiError, assertNotFuture, day, getDb, nextDocNo, optionalText, type Executor, type Tx } from "@/modules/platform";
@@ -367,7 +367,7 @@ export async function listDues(orgId: number, direction: DueDirection | "all", o
     .where(and(eq(dues.orgId, orgId), direction === "all" ? undefined : eq(dues.direction, direction), o.id ? eq(dues.id, o.id) : undefined))
     .orderBy(asc(dues.dueDate), desc(dues.id));
   const ids = rows.map((d) => d.id);
-  const pays = ids.length ? await db.select().from(duePayments).where(inArray(duePayments.dueId, ids)).orderBy(asc(duePayments.paidOn), asc(duePayments.id)) : [];
+  const pays = ids.length ? await db.select().from(duePayments).where(and(inArray(duePayments.dueId, ids), isNull(duePayments.releasedAt))).orderBy(asc(duePayments.paidOn), asc(duePayments.id)) : [];
   // names from their owners, all at once
   const [vendors, clients, accts, vnos] = await Promise.all([
     partyFacts(db, orgId, "supplier", rows.flatMap((d) => (d.supplierId ? [d.supplierId] : []))),

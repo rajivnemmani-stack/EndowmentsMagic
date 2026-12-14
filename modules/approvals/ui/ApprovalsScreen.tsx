@@ -57,9 +57,10 @@ export function ApprovalsScreen() {
       setErr("");
       setRows(body.requests);
       if (box === "mine") {
-        // only the answers on screen count as seen (a status filter may hide some)
-        const ids = (body.requests as { id: number; status: string }[]).filter((r) => r.status !== "pending" && r.status !== "applying").map((r) => r.id).slice(0, 100);
-        if (ids.length) await fetch("/api/approvals/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) }).catch(() => null);
+        // with no filter, opening Mine is seeing them all; with one, only the answers it shows
+        const ids = (body.requests as { id: number; status: string }[]).filter((r) => r.status !== "pending" && r.status !== "applying").map((r) => r.id);
+        if (!status) await fetch("/api/approvals/seen", { method: "POST" }).catch(() => null);
+        else if (ids.length) await fetch("/api/approvals/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: ids.slice(0, 100) }) }).catch(() => null);
         window.dispatchEvent(new Event(APPROVALS_CHANGED));
       }
     })();

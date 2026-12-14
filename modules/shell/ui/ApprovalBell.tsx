@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApprovalSummary } from "@/modules/approvals/client";
 import { useBusiness, useSession } from "@/modules/identity/client";
-import { APPROVALS_CHANGED, formatDateTime, sendNow, useI18n } from "@/modules/platform/client";
+import { ApiRejected, APPROVALS_CHANGED, formatDateTime, sendNow, useI18n } from "@/modules/platform/client";
 import { useDismiss } from "./useDismiss";
 
 /**
@@ -21,20 +21,13 @@ export function ApprovalBell() {
   // it refreshes once closed
   const [snap, setSnap] = useState<typeof live>(null);
 
-  /** seen was sent for this opening; the list refreshes once it closes */
+  /** seen was sent for this opening */
   const sent = useRef(false);
-  const marked = useRef(false);
-  const openNow = useRef(false);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => {
-    openNow.current = false;
     setOpen(false);
     setSnap(null);
     sent.current = false;
-    if (marked.current) {
-      marked.current = false;
-      window.dispatchEvent(new Event(APPROVALS_CHANGED));
-    }
   }, []);
   useDismiss(ref, open, close);
   // as the server decides: a shop's owner only when it has no approvals module
@@ -52,22 +45,19 @@ export function ApprovalBell() {
     if (!shown.length) return;
     void sendNow("/api/approvals/seen", "POST", { ids: shown })
       .then(() => {
-        // closed before the answer came back: refresh the badge now
-        if (!openNow.current) return void window.dispatchEvent(new Event(APPROVALS_CHANGED));
-        marked.current = true;
-        // keep showing what was read, even if the list refreshes while open
+        // keep showing what was read (the list holds still), and refresh the counts and badge now
         setSnap((cur) => cur ?? live);
+        window.dispatchEvent(new Event(APPROVALS_CHANGED));
       })
-      .catch(() => {
-        // not saved (offline?): try again on the next refresh while it is open
-        sent.current = false;
+      .catch((e) => {
+        // couldn't reach the server: try again on the next refresh while it is open (not if it said no)
+        if (!(e instanceof ApiRejected)) sent.current = false;
       });
   }, [open, live, shop, decider]);
   if (!me) return null;
   const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
   const toggle = () => {
     if (open) return close();
-    openNow.current = true;
     setSnap(live);
     setOpen(true);
   };

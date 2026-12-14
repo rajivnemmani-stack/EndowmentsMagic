@@ -107,7 +107,7 @@ export async function releaseAdvances(tx: Tx, me: Actor, dueId: number): Promise
     await tx.update(customerAdvances).set({ used: sql`${customerAdvances.used} - ${r.amount}` }).where(eq(customerAdvances.id, r.advanceId!));
     back = r2(back + Number(r.amount));
   }
-  // kept, marked released: when the advance paid this bill stays on record
+  // kept in the database, marked released (a record for checking the books); the app ignores it
   await tx.update(duePayments).set({ releasedAt: sql`now()` }).where(live);
   const [d] = await tx.select().from(dues).where(and(eq(dues.id, dueId), eq(dues.orgId, me.orgId))).for("update");
   const paid = r2(Number(d.paid) - back);

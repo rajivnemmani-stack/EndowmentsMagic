@@ -481,9 +481,26 @@ test("staff: damaged stock waits for the owner's OK on Home; the owner's own goe
   expect((await getJson(s.r, "/api/approvals/summary")).summary.decided).toBe(6);
   await page.goto("/bills");
   await page.getByTestId("ap-bell").click();
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveCount(5);
   await expect.poll(async () => (await getJson(s.r, "/api/approvals/summary")).summary.decided).toBe(1);
+  // the answers stay on screen while he reads them
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveCount(5);
   await page.reload();
   await expect(page.getByTestId("ap-badge")).toHaveText("1");
+
+  // newer requests still waiting don't push the last answer off the list
+  const waitingIds: number[] = [];
+  for (let i = 1; i <= 5; i++) {
+    const r = await s.r.post("/api/inventory/issue", { data: { itemId: s.productId, qty: 0.01 * i, date: todayIST(), note: `later ${i}` }, headers: { "Idempotency-Key": `later-${s.tag}-${i}` } });
+    expect(r.status(), await r.text()).toBe(202);
+    waitingIds.push((await r.json()).requestId);
+  }
+  await page.reload();
+  await page.getByTestId("ap-bell").click();
+  await expect.poll(async () => (await getJson(s.r, "/api/approvals/summary")).summary.decided).toBe(0);
+  await page.getByTestId("ap-bell").click();
+  for (const id of waitingIds) expect((await s.r.post(`/api/approvals/${id}/withdraw`, { data: {} })).ok()).toBeTruthy();
 
   // another one, and he says Not OK: nothing changes
   await staffDamaged("3");
@@ -570,8 +587,7 @@ test("on WhatsApp: a bill for more than the stock goes through with a note; mone
   const other = await s.r.post("/api/bills", { data: { clientId: gid, billDate: todayIST(), dueDate: null, notes: null, lines: [{ itemId: s.productId, qty: 1, rate: null }], allowShort: true } });
   expect(other.ok(), await other.text()).toBeTruthy();
   const changed = await say("YES");
-  expect(changed).toContain("Note: their advance paid ₹10.00 of it, not ₹40.00 as in the draft");
-  expect(changed).toContain("as in the draft (it changed meanwhile).");
+  expect(changed).toContain("Note: their advance paid ₹10.00 of this bill. The draft said ₹40.00.");
 
   // the same money entered twice: he drafts "paid" on WhatsApp, staff enter it in the app first;
   // his YES is refused instead of turning it into a second, made-up advance

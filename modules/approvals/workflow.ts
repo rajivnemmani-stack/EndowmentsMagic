@@ -306,7 +306,8 @@ export async function approvalSummary(me: Actor): Promise<ApprovalSummaryDTO> {
       .from(approvalRequests)
       .innerJoin(organizations, eq(organizations.id, approvalRequests.orgId))
       .where(decideIn.length ? todo : and(mine, isNull(approvalRequests.requesterSeenAt)))
-      .orderBy(desc(approvalRequests.id))
+      // for the maker, answers first (they are the news; waiting ones mustn't push them off the list)
+      .orderBy(...(decideIn.length ? [] : [sql`case when ${approvalRequests.status} in ('pending', 'applying') then 1 else 0 end`]), desc(approvalRequests.id))
       .limit(5),
   ]);
   return { toDecide: toDecide.n, decided: decided.n, waiting: waiting.n, latest: latest.map((l) => ({ ...l, requestedAt: l.requestedAt.toISOString() })) };

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useApprovalSummary } from "@/modules/approvals/client";
 import { useBusiness, useSession } from "@/modules/identity/client";
 import { APPROVALS_CHANGED, formatDateTime, sendNow, useI18n } from "@/modules/platform/client";
@@ -15,24 +15,49 @@ export function ApprovalBell() {
   const { me, can } = useSession();
   // a shop has no approvals screen: its owner says OK on Home, and staff see the answer here
   const { ownerOks: shop } = useBusiness();
-  const s = useApprovalSummary(!!me);
+  const live = useApprovalSummary(!!me);
   const [open, setOpen] = useState(false);
+  // while open, the list stays as it was when opened (answers marked seen don't vanish while read);
+  // it refreshes once closed
+  const [snap, setSnap] = useState<typeof live>(null);
+  const s = open && snap ? snap : live;
+  /** seen was sent for this opening; the list refreshes once it closes */
+  const sent = useRef(false);
+  const marked = useRef(false);
   const ref = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => setOpen(false), []);
+  const close = useCallback(() => {
+    setOpen(false);
+    setSnap(null);
+    sent.current = false;
+    if (marked.current) {
+      marked.current = false;
+      window.dispatchEvent(new Event(APPROVALS_CHANGED));
+    }
+  }, []);
   useDismiss(ref, open, close);
-  if (!me) return null;
   // as the server decides: a shop's owner only when it has no approvals module
   const decider = can("approvals.decide") || (shop && can("users.manage"));
+  // in a shop, staff read the owner's answers right here: opening the bell is seeing the ones it shows
+  // (any more come up next time). Sent once the list is there, even if the bell opened before it loaded.
+  useEffect(() => {
+    if (!open || !live || sent.current || !shop || decider) return;
+    sent.current = true;
+    const shown = live.latest.filter((l) => l.status !== "pending" && l.status !== "applying").map((l) => l.id);
+    if (!shown.length) return;
+    void sendNow("/api/approvals/seen", "POST", { ids: shown })
+      .then(() => {
+        marked.current = true;
+        // keep showing what was read, even if the list refreshes while open
+        setSnap((cur) => cur ?? live);
+      })
+      .catch(() => null);
+  }, [open, live, shop, decider]);
+  if (!me) return null;
   const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
   const toggle = () => {
-    // in a shop, staff read the owner's answers right here: opening the bell is seeing the ones it shows
-    // (any more come up next time)
-    const shown = (s?.latest ?? []).filter((l) => l.status !== "pending" && l.status !== "applying").map((l) => l.id);
-    if (!open && shop && !decider && shown.length)
-      void sendNow("/api/approvals/seen", "POST", { ids: shown })
-        .then(() => window.dispatchEvent(new Event(APPROVALS_CHANGED)))
-        .catch(() => null);
-    setOpen((v) => !v);
+    if (open) return close();
+    setSnap(live);
+    setOpen(true);
   };
   const where = (id: number) => (shop ? "/bills" : `/approvals?box=${decider ? "todo" : "mine"}&open=${id}`);
   return (

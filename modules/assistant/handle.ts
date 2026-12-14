@@ -280,10 +280,10 @@ async function confirmDraft(me: Actor, d: Draft): Promise<string> {
     const st = await customerStatement(me.orgId, d.clientId);
     const client = (await listClients(me.orgId)).find((x) => x.id === d.clientId);
     const saved = await getBill(me.orgId, r.id);
-    // the advance changed between the draft and his YES (undone, or used by another bill): say what really happened
+    // something changed between the draft and his YES (their advance, or the bill): say what really happened
     const advNote =
       d.fromAdvance !== undefined && Math.abs(saved.fromAdvance - d.fromAdvance) > 0.001
-        ? `\nNote: their advance paid ${formatRupees(saved.fromAdvance)} of it, not ${formatRupees(d.fromAdvance)} as in the draft (it changed meanwhile).`
+        ? `\nNote: their advance paid ${formatRupees(saved.fromAdvance)} of this bill. The draft said ${formatRupees(d.fromAdvance)}.`
         : "";
     let sent = "";
     if (client?.phone && client.whatsappOptIn) {

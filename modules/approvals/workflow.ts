@@ -3,7 +3,7 @@ import { and, count, desc, eq, inArray, isNull, lt, ne, notInArray, or, sql } fr
 import type { z } from "zod";
 import { ApiError, getDb, replayable } from "@/modules/platform";
 import { organizations } from "@/modules/platform/schema";
-import { actorIn, type Actor } from "@/modules/identity";
+import { actorIn, businessKind, type Actor } from "@/modules/identity";
 import type { Permission } from "@/modules/identity/client";
 import { approvalEvents, approvalRequests } from "./schema";
 import type { ApprovalDTO, ApprovalOperation, ApprovalStatus, ApprovalSummaryDTO, PendingApproval, Snapshot, SnapshotRows } from "./types";
@@ -24,6 +24,8 @@ import type { ApprovalDTO, ApprovalOperation, ApprovalStatus, ApprovalSummaryDTO
 
 const DECIDE: Permission = "approvals.decide";
 const VIEW_ALL: Permission = "approvals.view";
+/** in a business without the approvals module, the owner (who manages its people) has the final say */
+const OWNER: Permission = "users.manage";
 /** an approval interrupted by a crash is released after this long */
 const STALE_APPLYING_MS = 5 * 60_000;
 
@@ -47,6 +49,11 @@ export interface Action<P = unknown> {
   apply(me: Actor, p: P): Promise<unknown>;
   /** false = no approval needed right now (e.g. the record is still a draft) */
   needed(me: Actor, p: P): Promise<boolean>;
+  /**
+   * Asks the owner even in a business without the approvals module (where every other change
+   * applies at once): e.g. stock a shop's staff mark as damaged.
+   */
+  readonly ownerAsks: boolean;
 }
 
 export function defineAction<P>(d: {
@@ -58,6 +65,7 @@ export function defineAction<P>(d: {
   describe: (me: Actor, p: P) => Promise<Described>;
   apply: (me: Actor, p: P) => Promise<unknown>;
   needed?: (me: Actor, p: P) => Promise<boolean>;
+  ownerAsks?: boolean;
 }): Action<P> {
   return {
     code: d.code,
@@ -68,6 +76,7 @@ export function defineAction<P>(d: {
     describe: d.describe,
     apply: d.apply,
     needed: d.needed ?? (async () => true),
+    ownerAsks: d.ownerAsks ?? false,
   };
 }
 
@@ -78,6 +87,16 @@ export const registry = (actions: Action<never>[]): ActionRegistry => new Map(ac
 const roleIn = (me: Actor, orgId: number) => me.entities.find((e) => e.id === orgId)?.role ?? me.role.name;
 const canIn = (me: Actor, orgId: number, p: Permission) => me.entities.some((e) => e.id === orgId && e.permissions.includes(p));
 const entitiesWhere = (me: Actor, p: Permission) => me.entities.filter((e) => e.permissions.includes(p)).map((e) => e.id);
+const approvalsOn = (me: Actor) => me.tenant.modules.includes("approvals");
+/**
+ * A shop's owner deciding in their own shop: only the entity being worked in, and only when that
+ * business has no approvals module (its modules are the ones known here). Anywhere else, only the
+ * final authority decides.
+ */
+const ownerHere = (me: Actor, orgId: number) => orgId === me.orgId && businessKind(me.tenant.modules) === "trade" && !approvalsOn(me) && canIn(me, orgId, OWNER);
+/** who decides: the final authority, or (a shop) its owner */
+const decidesIn = (me: Actor, orgId: number) => canIn(me, orgId, DECIDE) || ownerHere(me, orgId);
+const entitiesDeciding = (me: Actor) => me.entities.filter((e) => decidesIn(me, e.id)).map((e) => e.id);
 const isUniqueViolation = (e: unknown): boolean =>
   !!e && typeof e === "object" && ((e as { code?: string }).code === "23505" || isUniqueViolation((e as { cause?: unknown }).cause));
 const reasonText = (r: string | null | undefined) => r?.trim().slice(0, 500) || null;
@@ -93,26 +112,32 @@ export async function submit<P>(me: Actor, action: Action<P>, payload: P, opts: 
   if (!(await action.needed(me, payload))) return action.apply(me, payload);
   const out = await replayable(me, opts.key ?? null, `approval:${action.code}`, async () => {
     const described = await action.describe(me, payload);
-    if (described.ref) await assertNoOpenRequest(me.orgId, described.ref);
+    if (described.ref) await assertNoOpenRequest(me, described.ref);
     // the final authority's own changes, and every change in a business without approvals, apply at once (still recorded)
-    if (me.permissions.has(DECIDE) || !me.tenant.modules.includes("approvals")) {
+    if (decidesIn(me, me.orgId) || (!approvalsOn(me) && !action.ownerAsks)) {
       const result = await action.apply(me, payload);
       await record(me, action, payload, described, reason, "approved");
       return { done: true as const, result };
     }
     const id = await record(me, action, payload, described, reason, "pending");
-    const body: PendingApproval = { pending: true, requestId: id, message: `Sent to the Executive Officer for approval (request #${id}). It takes effect once approved.` };
+    const body: PendingApproval = {
+      pending: true,
+      requestId: id,
+      message: approvalsOn(me) ? `Sent to the Executive Officer for approval (request #${id}). It takes effect once approved.` : `Sent to the owner for approval (request #${id}). It takes effect once they approve.`,
+    };
     return { done: false as const, body };
   });
   return out.done ? out.result : Response.json(out.body, { status: 202 });
 }
 
-async function assertNoOpenRequest(orgId: number, ref: string) {
+async function assertNoOpenRequest(me: Actor, ref: string) {
+  const orgId = me.orgId;
   const db = await getDb();
   const [open] = await db
     .select({ id: approvalRequests.id })
     .from(approvalRequests)
     .where(and(eq(approvalRequests.orgId, orgId), eq(approvalRequests.ref, ref), inArray(approvalRequests.status, ["pending", "applying"])));
+  if (open && !approvalsOn(me)) throw new ApiError(409, "approval_open", "This is already waiting for the owner's OK.");
   if (open) throw new ApiError(409, "approval_open", `A change to this record is already waiting for approval (request #${open.id}). Wait for the decision, or withdraw it first.`);
 }
 
@@ -156,7 +181,7 @@ export async function decide(me: Actor, id: number, approve: boolean, note: stri
   const db = await getDb();
   const [req] = await db.select().from(approvalRequests).where(eq(approvalRequests.id, id));
   if (!req || !me.entities.some((e) => e.id === req.orgId)) throw new ApiError(404, "not_found", "Request not found");
-  if (!canIn(me, req.orgId, DECIDE)) throw new ApiError(403, "forbidden", "Only the final authority (Executive Officer) can decide");
+  if (!decidesIn(me, req.orgId)) throw new ApiError(403, "forbidden", approvalsOn(me) ? "Only the final authority (Executive Officer) can decide" : "Only the owner can decide");
   if (req.requestedBy === me.id) throw new ApiError(403, "own_request", "You can't decide your own request");
   const text = reasonText(note);
   const byRole = roleIn(me, req.orgId);
@@ -164,7 +189,8 @@ export async function decide(me: Actor, id: number, approve: boolean, note: stri
   const decided = { decidedBy: me.id, decidedByName: me.displayName, decidedAt: new Date(), decisionNote: text };
 
   if (!approve) {
-    if (!text || text.length < 3) throw new ApiError(400, "note_required", "Please say why it is rejected");
+    // a shop's owner just says Not OK; with approvals in use, the reason is part of the record
+    if (!ownerHere(me, req.orgId) && (!text || text.length < 3)) throw new ApiError(400, "note_required", "Please say why it is rejected");
     await db.transaction(async (tx) => {
       const [row] = await tx.update(approvalRequests).set({ status: "rejected", ...decided }).where(and(eq(approvalRequests.id, id), eq(approvalRequests.status, "pending"))).returning({ id: approvalRequests.id });
       if (!row) throw new ApiError(409, "decided", "This request has already been decided");
@@ -238,10 +264,10 @@ export async function listRequests(me: Actor, box: Box, o: { status?: ApprovalSt
   const db = await getDb();
   const where =
     box === "todo"
-      ? and(inArray(approvalRequests.orgId, nonEmpty(entitiesWhere(me, DECIDE))), eq(approvalRequests.status, "pending"), ne(approvalRequests.requestedBy, me.id))
+      ? and(inArray(approvalRequests.orgId, nonEmpty(entitiesDeciding(me))), eq(approvalRequests.status, "pending"), ne(approvalRequests.requestedBy, me.id))
       : box === "mine"
         ? and(eq(approvalRequests.requestedBy, me.id), o.status ? eq(approvalRequests.status, o.status) : undefined)
-        : and(inArray(approvalRequests.orgId, nonEmpty([...entitiesWhere(me, VIEW_ALL), ...entitiesWhere(me, DECIDE)])), o.status ? eq(approvalRequests.status, o.status) : undefined);
+        : and(inArray(approvalRequests.orgId, nonEmpty([...entitiesWhere(me, VIEW_ALL), ...entitiesDeciding(me)])), o.status ? eq(approvalRequests.status, o.status) : undefined);
   const rows = await db
     .select({ r: approvalRequests, entityName: organizations.name })
     .from(approvalRequests)
@@ -261,14 +287,14 @@ export async function getRequest(me: Actor, id: number): Promise<ApprovalDTO> {
     .innerJoin(organizations, eq(organizations.id, approvalRequests.orgId))
     .where(eq(approvalRequests.id, id));
   const r = rows[0]?.r;
-  if (!r || (r.requestedBy !== me.id && !canIn(me, r.orgId, DECIDE) && !canIn(me, r.orgId, VIEW_ALL))) throw new ApiError(404, "not_found", "Request not found");
+  if (!r || (r.requestedBy !== me.id && !decidesIn(me, r.orgId) && !canIn(me, r.orgId, VIEW_ALL))) throw new ApiError(404, "not_found", "Request not found");
   return (await toDTOs(rows))[0];
 }
 
 /** The bell: requests waiting for me, and news about my own requests. */
 export async function approvalSummary(me: Actor): Promise<ApprovalSummaryDTO> {
   const db = await getDb();
-  const decideIn = entitiesWhere(me, DECIDE);
+  const decideIn = entitiesDeciding(me);
   const todo = and(inArray(approvalRequests.orgId, nonEmpty(decideIn)), eq(approvalRequests.status, "pending"), ne(approvalRequests.requestedBy, me.id));
   const mine = eq(approvalRequests.requestedBy, me.id);
   const [[toDecide], [decided], [waiting], latest] = await Promise.all([

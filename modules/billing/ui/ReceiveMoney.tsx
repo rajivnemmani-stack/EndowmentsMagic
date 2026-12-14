@@ -49,33 +49,48 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
   const today = todayIST();
   const { data, reload } = useJson<{ statement: CustomerStatementDTO }>(`/api/bills/customers/${client.id}`);
   const [f, setF] = useState({ amount: "", paidOn: today, cashAccountId: String(setup.cashAccounts[0]?.id ?? ""), ref: "" });
-  const [choose, setChoose] = useState(false);
+  const [chooseOn, setChoose] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   if (!data) return <Loading />;
   const st = data.statement;
+  // ticking bills only means something while there are bills to tick
+  const choose = chooseOn && st.open.length > 0;
   const order = choose ? st.open.filter((o) => picked.includes(o.dueId)) : st.open;
   const limit = order.reduce((s, o) => s + o.balance, 0);
   const amt = Number(f.amount);
   const plan = amt > 0 ? spread(amt, order) : [];
+  // more than they owe: kept as their advance (not when he ticked bills: then it is for those)
+  const extra = !choose && amt > limit + 0.001 ? Math.round((amt - limit) * 100) / 100 : 0;
+  // nothing ticked yet: Save says to tick the bills instead
+  const tooMuch = choose && picked.length > 0 && amt > limit + 0.001;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setNote(null);
     if (choose && !picked.length) return setNote({ ok: false, text: tr("Tick the bills this money is for") });
-    if (!(amt > 0) || amt > limit + 0.001) return setNote({ ok: false, text: tr("Enter an amount up to {amount}", { amount: rs(limit) }) });
+    if (!(amt > 0)) return setNote({ ok: false, text: tr("Enter the amount") });
+    if (tooMuch) return setNote({ ok: false, text: tr("Enter an amount up to {amount}", { amount: rs(limit) }) });
     setBusy(true);
     try {
-      const r = await send<{ applied: { docNo: string; old: boolean; amount: number }[] }>(
+      const r = await send<{ applied: { docNo: string; old: boolean; amount: number }[]; advance: { docNo: string; amount: number } | null }>(
         `/api/bills/customers/${client.id}/receive`,
         "POST",
-        { amount: amt, paidOn: f.paidOn, cashAccountId: Number(f.cashAccountId), instrumentRef: f.ref.trim() || null, dueIds: choose ? order.map((o) => o.dueId) : null },
+        { amount: amt, paidOn: f.paidOn, cashAccountId: Number(f.cashAccountId), instrumentRef: f.ref.trim() || null, dueIds: choose ? order.map((o) => o.dueId) : null, balanceWas: choose ? null : st.balance },
         `Money from ${client.name}`,
       );
-      setNote({ ok: true, text: tr("Received {amount} from {name}: {bills}.", { amount: rs(amt), name: client.name, bills: (r?.applied ?? []).map((a) => `${a.old ? tr("Old balance") : a.docNo} ${rs(a.amount)}`).join(", ") }) });
+      const applied = r?.applied ?? [];
+      const kept = r?.advance ? tr("{amount} kept as their advance, for their next bill.", { amount: rs(r.advance.amount) }) : "";
+      setNote({
+        ok: true,
+        text: applied.length
+          ? `${tr("Received {amount} from {name}: {bills}.", { amount: rs(amt), name: client.name, bills: applied.map((a) => `${a.old ? tr("Old balance") : a.docNo} ${rs(a.amount)}`).join(", ") })}${kept ? ` ${kept}` : ""}`
+          : `${tr("Received {amount} from {name}.", { amount: rs(amt), name: client.name })} ${kept}`,
+      });
       setF({ ...f, amount: "", ref: "" });
       setPicked([]);
+      setChoose(false);
       await reload();
       onSaved();
     } catch (x) {
@@ -90,13 +105,12 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
       <div className="flex items-start gap-3 rounded-xl bg-neutral-50 px-3 py-2.5">
         <div className="min-w-0 flex-1">
           <div className="truncate font-semibold">{client.name}</div>
-          <div className="text-sm text-neutral-600">{tr("Owes {amount}", { amount: rs(st.balance) })}</div>
+          <div className="text-sm text-neutral-600" data-testid="receive-owes">{st.advance > 0 ? tr("Paid ahead {amount}", { amount: rs(st.advance) }) : tr("Owes {amount}", { amount: rs(st.balance) })}</div>
         </div>
         {onChange && <button type="button" onClick={onChange} className="shrink-0 text-sm font-medium text-brand underline">{tr("Change")}</button>}
       </div>
-      {st.open.length === 0 ? (
-        <p className="py-4 text-center text-sm text-neutral-500">{tr("{name} owes nothing.", { name: client.name })}</p>
-      ) : (
+      {st.open.length === 0 && <p className="text-sm text-neutral-600" data-testid="receive-nothing-owed">{tr("{name} owes nothing. Money you enter is kept as their advance, for their next bill.", { name: client.name })}</p>}
+      {(
         <>
           <div className="grid grid-cols-2 gap-2">
             <div className="col-span-2">
@@ -119,7 +133,7 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
             <Field label={tr("UPI / cheque ref.")}><input value={f.ref} onChange={(e) => setF({ ...f, ref: e.target.value })} className={field} /></Field>
           </div>
 
-          <fieldset className="space-y-2">
+          {st.open.length > 0 && <fieldset className="space-y-2">
             <legend className="mb-1 text-sm font-medium text-neutral-700">{tr("Which bills does it pay?")}</legend>
             <div className="inline-flex rounded-lg border border-neutral-300 p-0.5 text-sm" role="group">
               <button type="button" aria-pressed={!choose} onClick={() => setChoose(false)} className={`rounded-md px-3 py-1.5 ${!choose ? "bg-neutral-900 font-semibold text-white" : "text-neutral-700"}`} data-testid="spread-oldest">{tr("Oldest first")}</button>
@@ -142,12 +156,15 @@ function ReceiveForm({ setup, client, onChange, onSaved }: { setup: Setup; clien
                 );
               })}
             </ul>
-          </fieldset>
-          {amt > limit + 0.001 && limit > 0 && (
-            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="receive-too-much">{choose ? tr("That is more than the bills you ticked ({amount}). Enter up to {amount}, or tick more bills.", { amount: rs(limit) }) : tr("That is more than they owe ({amount}). Enter up to {amount}.", { amount: rs(limit) })}</p>
+          </fieldset>}
+          {tooMuch && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="receive-too-much">{tr("That is more than the bills you ticked ({amount}). Enter up to {amount}, or tick more bills.", { amount: rs(limit) })}</p>
           )}
-          <button type="submit" disabled={busy || (amt > limit + 0.001 && limit > 0)} className={`${moneyBtn} w-full py-3 text-base disabled:opacity-50`} data-testid="receive-save">
-            {amt > 0 && amt <= limit + 0.001 ? tr("Save {amount} received", { amount: rs(amt) }) : tr("Save")}
+          {extra > 0 && limit > 0 && (
+            <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900" data-testid="receive-advance">{tr("That is {extra} more than they owe ({amount}). The {extra} is kept as their advance, for their next bill.", { extra: rs(extra), amount: rs(limit) })}</p>
+          )}
+          <button type="submit" disabled={busy || tooMuch} className={`${moneyBtn} w-full py-3 text-base disabled:opacity-50`} data-testid="receive-save">
+            {amt > 0 && !tooMuch ? tr("Save {amount} received", { amount: rs(amt) }) : tr("Save")}
           </button>
         </>
       )}

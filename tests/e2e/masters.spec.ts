@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { actAs, freshPeriod } from "@/tests/e2e/helpers";
+import { appStatus, actAs, freshPeriod } from "@/tests/e2e/helpers";
 
 test("item master: add, edit, reorder, deactivate — flows into projections and the printed form", async ({ page }) => {
   await actAs(page, "officer");
@@ -16,7 +16,7 @@ test("item master: add, edit, reorder, deactivate — flows into projections and
   await form.locator('input[name="code"]').fill(`p-${Date.now() % 100000}`);
   await form.getByRole("button", { name: "Save" }).click();
   // filter: in dev, Next's "Compiling…" indicator is a status too
-  await expect(page.getByRole("status").filter({ hasText: "Saved:" })).toContainText(`Saved: ${name}`);
+  await expect(appStatus(page).filter({ hasText: "Saved:" })).toContainText(`Saved: ${name}`);
   const row = page.getByTestId(`item-row-${name}`);
   await expect(row).toContainText("పొంగల్");
   await expect(row).toContainText("kg");

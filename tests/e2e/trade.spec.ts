@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { addDays, todayIST } from "@/modules/platform/dates";
-import { actAs, getJson } from "@/tests/e2e/helpers";
+import { appStatus, actAs, addProduct, addStaff, getJson, newShop, switchTo } from "@/tests/e2e/helpers";
 
 /**
  * The trader's day on the phone-first bills screen (demo business "Sri Pooja Traders", user trader).
@@ -266,8 +266,9 @@ test("trade: Owner, Staff and Viewer; staff make bills but don't see profit or t
 });
 
 test("trade: money spent: bottles come off the profit, stock bought on credit is owed until paid, paid on the spot is settled, undo", async ({ page }) => {
+  // a shop of its own, so nothing else running changes its month's totals
+  const shop = await newShop(page);
   const r = page.request;
-  await actAs(page, "trader");
   const today = todayIST();
   const expenses = async () => (await getJson(r, "/api/bills/home")).month.expenses as number;
   const spend = async () => (await getJson(r, "/api/spend")) as { entries: { voucherNo: string; vendor: string | null; amount: number; fromStock: boolean; cancelled: boolean }[]; owed: { name: string; owed: number }[] };
@@ -276,7 +277,7 @@ test("trade: money spent: bottles come off the profit, stock bought on credit is
   const vendor = `E2E Bottles ${Math.random().toString(36).slice(2, 7)}`;
   expect((await r.post("/api/suppliers", { data: { name: vendor } })).ok()).toBe(true);
   const supplierId = ((await getJson(r, "/api/suppliers")).suppliers as { id: number; name: string }[]).find((s) => s.name === vendor)!.id;
-  const rose = (await setup(r)).products.find((p) => p.name === "Rosewater")!;
+  const rose = { id: shop.productId };
 
   // 200 bottles, paid in cash
   await page.goto("/spent");
@@ -324,7 +325,8 @@ test("trade: money spent: bottles come off the profit, stock bought on credit is
   expect(await expenses()).toBe(e0);
 
   // staff don't see money spent
-  await actAs(page, "shopstaff");
+  await addStaff(r, `staff${shop.tag}`);
+  await switchTo(r, `staff${shop.tag}`);
   expect((await r.get("/api/spend")).status()).toBe(403);
   expect((await r.post("/api/spend", { data: { date: today, category: "5901", amount: 1, paidBy: "cash" } })).status()).toBe(403);
 });
@@ -333,12 +335,21 @@ test("trade: the past: an old balance, opening stock at cost, a bill dated last 
   const today = todayIST();
   const lastWeek = addDays(today, -7);
   const name = `E2E Old ${Math.random().toString(36).slice(2, 7)}`;
-  await actAs(page, "trader");
+  // a shop of its own: its month's profit is only what this test does
+  const shop = await newShop(page);
   const r = page.request;
+  await addProduct(r, "Gangajal", "doz", 90);
+  await addProduct(r, "Goupanchakam", "doz", 90);
+  const staff = `staff${shop.tag}`;
+  await addStaff(r, staff);
   const month = lastWeek.slice(0, 7);
   const profit = async () => {
     const rows: { line: string; amount: number }[] = (await getJson(r, `/api/reports/trade-profit?kind=month&period=${month}`)).rows;
-    const v = (l: string) => rows.find((x) => x.line === l)!.amount;
+    const v = (l: string) => {
+      const row = rows.find((x) => x.line === l);
+      expect(row, `the "${l}" line`).toBeDefined();
+      return row!.amount;
+    };
     return { sales: v("Sales"), cost: v("Cost of the goods sold") };
   };
 
@@ -367,7 +378,7 @@ test("trade: the past: an old balance, opening stock at cost, a bill dated last 
   await expect(sheet.getByTestId("customer-credit")).not.toContainText("late");
   // it goes into the books, so it is the owner's job
   const clientId = Number(new URL(page.url()).searchParams.get("customer"));
-  await actAs(page, "shopstaff");
+  await switchTo(r, staff);
   expect((await page.request.post(`/api/bills/customers/${clientId}/old-balance`, { data: { amount: 10, asOn: today, note: null } })).status()).toBe(403);
   // and staff don't get the buttons: no old balance, no opening stock
   await page.goto(`/bills?tab=customers&customer=${clientId}`);
@@ -376,7 +387,7 @@ test("trade: the past: an old balance, opening stock at cost, a bill dated last 
   await page.goto("/inventory");
   await expect(page.getByTestId("inv-tab-finished_good")).toBeVisible();
   await expect(page.getByTestId("btn-opening")).toHaveCount(0);
-  await actAs(page, "trader");
+  await switchTo(r, shop.owner);
 
   // the stock he already had, at what it cost: 1000 dozen Gangajal at ₹60, dated before the bill
   await page.goto("/inventory");
@@ -473,7 +484,8 @@ test("trade: the past: an old balance, opening stock at cost, a bill dated last 
 });
 
 test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml …' product made sized, and a bill of both sizes", async ({ page }) => {
-  await actAs(page, "trader");
+  // a shop of its own: "tidy sizes" looks at every product in the shop
+  await newShop(page);
   const r = page.request;
   const tag = Math.random().toString(36).slice(2, 6);
   const base = `Rose water ${tag}`;
@@ -501,7 +513,7 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await size(1).locator('input[name="price"]').fill("84");
   await size(1).locator('input[name="cost"]').fill("60");
   await form.getByTestId("item-save").click();
-  await expect(page.getByRole("status")).toHaveText(`Saved ${base}.×`);
+  await expect(appStatus(page)).toHaveText(`Saved ${base}.×`);
   // one row, its sizes smallest first, with their prices
   const row = page.getByTestId(`product-row-${base}`);
   await expect(row).toHaveCount(1);
@@ -552,7 +564,7 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await page.getByTestId("size-tidy-open").click();
   await expect(page.getByTestId("size-tidy-list")).toContainText(`${kumkum} 50 gms→${kumkum}50 g`);
   await page.getByTestId("size-tidy-go").click();
-  await expect(page.getByRole("status")).toContainText(/now (a size|sizes)/);
+  await expect(appStatus(page)).toContainText(/now (a size|sizes)/);
   await expect(page.getByTestId(`product-row-${kumkum}`).getByTestId("product-sizes")).toContainText("50 g");
   await expect(page.getByTestId("size-tidy")).toHaveCount(0);
 
@@ -574,7 +586,7 @@ test("trade: one product in sizes (Rose water 100 ml and 500 ml), an old '500 ml
   await page.reload();
   await page.getByTestId("size-tidy-open").click();
   await page.getByTestId("size-tidy-go").click();
-  await expect(page.getByRole("status")).toContainText(`Left as they were, as that size is already there: Ne er${tag} 500 ml`);
+  await expect(appStatus(page)).toContainText(`Left as they were, as that size is already there: Ne er${tag} 500 ml`);
   await expect(page.getByTestId(`product-row-${neer}`).getByTestId("product-sizes")).toHaveText(/^\s*500 ml · pcs\s*$/);
   // the one left over is retired, so the offer goes away
   await page.getByTestId(`product-row-Ne er${tag} 500 ml`).click();
@@ -689,14 +701,14 @@ test("trade: a new shop from scratch: plain stock and its worth, a vendor added 
   const early = await r.post("/api/bills", { data: { clientId, billDate: addDays(today, -3), dueDate: null, notes: null, lines: [{ itemId, qty: 5, rate: 30 }] } });
   expect((await early.json()).message).toMatch(new RegExp(`^No ${name} in stock on .+\\. If you already had it on .+, add it under Stock → Opening stock, dated .+ or earlier\\.$`));
 
-  // a bill of 10 at 30, then he tries to pay more than he owes: told at once, Save held back
+  // a bill of 10 at 30, then he enters more than he owes: told at once that the extra is kept as an advance
   expect((await r.post("/api/bills", { data: { clientId, billDate: today, dueDate: null, notes: null, lines: [{ itemId, qty: 10, rate: 30 }] } })).ok()).toBeTruthy();
   await page.goto(`/bills?tab=customers&customer=${clientId}`);
   await page.getByTestId("customer-sheet").getByTestId("customer-money").click();
   const rm = page.getByTestId("receive-money");
   await rm.locator('input[name="receiveAmount"]').fill("500");
-  await expect(rm.getByTestId("receive-too-much")).toHaveText("That is more than they owe (₹300). Enter up to ₹300.");
-  await expect(rm.getByTestId("receive-save")).toBeDisabled();
+  await expect(rm.getByTestId("receive-advance")).toHaveText("That is ₹200 more than they owe (₹300). The ₹200 is kept as their advance, for their next bill.");
+  await expect(rm.getByTestId("receive-save")).toHaveText("Save ₹500 received");
 
   // Telugu: the unit reads in Telugu too
   await page.goto("/inventory");

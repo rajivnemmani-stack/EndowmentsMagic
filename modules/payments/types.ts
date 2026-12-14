@@ -9,6 +9,8 @@ interface DuePaymentDTO {
   voucherNo: string;
   instrumentRef: string | null;
   createdBy: string;
+  /** paid out of the customer's advance (the money itself came in earlier) */
+  fromAdvance: boolean;
 }
 
 export interface DueDTO {

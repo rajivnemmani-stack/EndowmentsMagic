@@ -82,7 +82,13 @@ export function CustomersTab({ nav, setup }: { nav: Nav; setup: Setup | null }) 
                 </span>
               </span>
               <span className="shrink-0 text-right">
-                {c.balance > 0 ? <span className="block font-semibold tabular-nums">{rs(c.balance)}</span> : <span className="block text-sm text-neutral-400">{tr("nothing due")}</span>}
+                {c.balance > 0 ? (
+                  <span className="block font-semibold tabular-nums">{rs(c.balance)}</span>
+                ) : c.advance > 0 ? (
+                  <span className="block text-sm font-medium text-sky-800" data-testid="customer-row-advance">{tr("{amount} paid ahead", { amount: rs(c.advance) })}</span>
+                ) : (
+                  <span className="block text-sm text-neutral-400">{tr("nothing due")}</span>
+                )}
                 {c.overdue > 0 && <LateText now={c.credit.now} amount={c.overdue} />}
                 {c.promisedOn && c.balance > 0 && <span className="block text-xs text-sky-800">{tr("promised {date}", { date: formatDayShort(c.promisedOn, locale) })}</span>}
               </span>
@@ -138,8 +144,17 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
       ) : (
         <div className="space-y-4 p-4">
           <div className="rounded-xl bg-neutral-50 px-4 py-3">
-            <div className="text-sm text-neutral-600">{tr("Owes you")}</div>
-            <div className="text-3xl font-semibold tabular-nums" data-testid="customer-balance">{rs(st.balance)}</div>
+            {st.advance > 0 ? (
+              <>
+                <div className="text-sm text-neutral-600">{tr("Paid ahead (for their next bill)")}</div>
+                <div className="text-3xl font-semibold tabular-nums text-sky-800" data-testid="customer-advance">{rs(st.advance)}</div>
+              </>
+            ) : (
+              <>
+                <div className="text-sm text-neutral-600">{tr("Owes you")}</div>
+                <div className="text-3xl font-semibold tabular-nums" data-testid="customer-balance">{rs(st.balance)}</div>
+              </>
+            )}
             <div className="mt-1 flex flex-wrap gap-1.5">
               {row && row.overdue > 0 && <LatePill now={row.credit.now} amount={row.overdue} />}
               {promised && <Pill tone="blue">{tr("promised {date}", { date: formatDay(promised, locale) })}</Pill>}
@@ -151,7 +166,7 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
           {row && <CreditCard credit={row.credit} />}
 
           <div className="grid grid-cols-2 gap-2 text-sm sm:text-base">
-            {can("payments.edit") && st.balance > 0 && <button type="button" onClick={() => setMode("money")} className={moneyBtn} data-testid="customer-money">{tr("Money received")}</button>}
+            {can("payments.edit") && <button type="button" onClick={() => setMode("money")} className={moneyBtn} data-testid="customer-money">{tr("Money received")}</button>}
             {can("billing.edit") && <button type="button" onClick={() => nav.go({ new: "bill" })} className={primaryBtn} data-testid="customer-bill">+ {tr("New bill")}</button>}
             {can("payments.edit") && st.balance > 0 && <button type="button" onClick={() => { setNote(null); setMode(mode === "promise" ? null : "promise"); }} className={secondaryBtn} data-testid="customer-promise">{tr("Promise date")}</button>}
             {st.balance > 0 && (
@@ -182,6 +197,15 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
                 ))}
               </ul>
             )}
+            {st.oldPaidAhead.length > 0 && (
+              <ul className="mt-2 divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200" data-testid="customer-old-paid-ahead">
+                {st.oldPaidAhead.map((o) => (
+                  <li key={o.dueId}>
+                    <OldBalanceRow o={o} canUndo={can("accounts.post")} onUndone={async (text) => { setNote({ ok: true, text }); await reload(); nav.refresh(); }} onFail={setNote} />
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           {st.payments.length > 0 && (
@@ -192,9 +216,14 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
                   <li key={`${p.voucherNo}-${p.billNo}`} className="flex items-center justify-between gap-3 px-3 py-2">
                     <span className="min-w-0">
                       <span className="block">{formatDay(p.paidOn, locale)}</span>
-                      <span className="block truncate text-xs text-neutral-500">{tr("for {bill}", { bill: p.old ? tr("Old balance") : p.billNo })}</span>
+                      <span className="block truncate text-xs text-neutral-500">{p.advance ? tr("kept as their advance, for their next bills") : tr("for {bill}", { bill: p.old ? tr("Old balance") : p.billNo })}</span>
                     </span>
-                    <b className="shrink-0 tabular-nums text-emerald-800">{rs(p.amount)}</b>
+                    <span className="shrink-0 text-right">
+                      <b className="block tabular-nums text-emerald-800">{rs(p.amount)}</b>
+                      {p.advance?.undoable && can("payments.edit") && (
+                        <UndoAdvance id={p.advance.id} amount={p.amount} onUndone={async (text) => { setNote({ ok: true, text }); await reload(); nav.refresh(); }} onFail={setNote} />
+                      )}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -207,14 +236,34 @@ export function CustomerSheet({ id, setup, nav, onClose }: { id: number; setup: 
 
 }
 
-/** An old balance in the unpaid list: no bill to open; undo while nothing was paid against it. */
+/** Money kept as an advance by mistake (₹5,000 typed for ₹500): undone while no bill has used it. */
+function UndoAdvance({ id, amount, onUndone, onFail }: { id: number; amount: number; onUndone: (text: string) => Promise<void>; onFail: (n: Note) => void }) {
+  const { tr } = useI18n();
+  const fail = useFailure();
+  const [busy, setBusy] = useState(false);
+  async function undo() {
+    if (!window.confirm(tr("Undo the {amount} kept as their advance? Use this only if it was entered by mistake: it counts as never received.", { amount: rs(amount) }))) return;
+    setBusy(true);
+    try {
+      await send(`/api/payments/advances/${id}/undo`, "POST", { reason: "Entered by mistake" }, `Undo advance ${id}`);
+      await onUndone(tr("The {amount} advance is undone.", { amount: rs(amount) }));
+    } catch (x) {
+      onFail(fail(x));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <button type="button" disabled={busy} onClick={() => void undo()} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="advance-undo">{tr("Undo")}</button>;
+}
+
+/** An old balance in the unpaid list: no bill to open; undo while only their advance paid it. */
 function OldBalanceRow({ o, canUndo, onUndone, onFail }: { o: CustomerStatementDTO["open"][number]; canUndo: boolean; onUndone: (text: string) => Promise<void>; onFail: (n: Note) => void }) {
   const { tr, locale } = useI18n();
   const fail = useFailure();
   const [busy, setBusy] = useState(false);
   const extra = o.description.startsWith("Old balance: ") ? o.description.slice("Old balance: ".length) : null;
   async function undo() {
-    if (!window.confirm(tr("Remove this old balance of {amount}? Use this only if it was entered by mistake.", { amount: rs(o.amount) }))) return;
+    if (!window.confirm(o.fromAdvance > 0 ? tr("Remove this old balance of {amount}? Use this only if it was entered by mistake. The {paid} their advance paid goes back to the advance.", { amount: rs(o.amount), paid: rs(o.fromAdvance) }) : tr("Remove this old balance of {amount}? Use this only if it was entered by mistake.", { amount: rs(o.amount) }))) return;
     setBusy(true);
     try {
       await send(`/api/payments/${o.dueId}/cancel`, "POST", { reason: "Entered by mistake" }, `Remove old balance ${o.billNo}`);
@@ -230,13 +279,14 @@ function OldBalanceRow({ o, canUndo, onUndone, onFail }: { o: CustomerStatementD
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium">{tr("Old balance")} · {formatDayShort(o.billDate, locale)}</span>
         <span className="block truncate text-xs text-neutral-500">
-          {o.paid > 0 ? tr("{amount} of {total} paid", { amount: rs(o.paid), total: rs(o.amount) }) : tr("from before the app")}
+          {o.paid > 0 && o.paid === o.fromAdvance ? tr("{amount} of {total} paid from their advance", { amount: rs(o.paid), total: rs(o.amount) }) : o.paid > 0 ? tr("{amount} of {total} paid", { amount: rs(o.paid), total: rs(o.amount) }) : tr("from before the app")}
           {extra && <> · {extra}</>}
         </span>
       </span>
       <span className="shrink-0 text-right">
         <span className="block font-semibold tabular-nums">{rs(o.balance)}</span>
-        {canUndo && o.paid === 0 && (
+        {/* only what their advance paid is on it: undoing gives the advance back */}
+        {canUndo && o.paid === o.fromAdvance && (
           <button type="button" disabled={busy} onClick={() => void undo()} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="old-undo">{tr("Undo")}</button>
         )}
       </span>

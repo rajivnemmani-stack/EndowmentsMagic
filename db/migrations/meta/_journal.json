@@ -120,6 +120,13 @@
       "when": 1797142623909,
       "tag": "0016_product_sizes",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797214430835,
+      "tag": "0017_customer_advances",
+      "breakpoints": true
     }
   ]
 }

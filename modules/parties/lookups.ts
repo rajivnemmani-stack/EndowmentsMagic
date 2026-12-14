@@ -1,6 +1,6 @@
 import "server-only";
 import { and, eq, inArray } from "drizzle-orm";
-import type { Executor } from "@/modules/platform";
+import type { Executor, Tx } from "@/modules/platform";
 import { clients, suppliers } from "./schema";
 
 /** What other modules need to know about a vendor or client (read model): never the tables. */
@@ -26,4 +26,9 @@ export async function partyFacts(db: Executor, orgId: number, kind: PartyKind, i
 /** One vendor or client of the entity, or undefined. */
 export async function partyFact(db: Executor, orgId: number, kind: PartyKind, id: number): Promise<PartyFact | undefined> {
   return (await partyFacts(db, orgId, kind, [id])).get(id);
+}
+
+/** Hold one client's row until the transaction ends: their money is changed one thing at a time. */
+export async function lockClient(tx: Tx, orgId: number, id: number): Promise<void> {
+  await tx.select({ id: clients.id }).from(clients).where(and(eq(clients.id, id), eq(clients.orgId, orgId))).for("update");
 }

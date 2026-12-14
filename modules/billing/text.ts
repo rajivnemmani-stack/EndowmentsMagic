@@ -15,11 +15,22 @@ export function billLine(name: string, qty: number, unit: string, rate: number):
 }
 
 /** A bill to send to the customer, with what they owed before it. */
-export function billMessage(b: { lines: { name: string; qty: number; unit: string; rate: number }[]; total: number; docNo?: string }, earlierBalances: number[] = []): string {
+export function billMessage(
+  b: { lines: { name: string; qty: number; unit: string; rate: number }[]; total: number; docNo?: string; /** paid out of money they gave ahead */ fromAdvance?: number; /** what is still left of it */ advanceLeft?: number },
+  earlierBalances: number[] = [],
+): string {
   const out = [...b.lines.map((l) => billLine(l.name, l.qty, l.unit, l.rate)), "", `Total ${rs(b.total)}`];
-  if (earlierBalances.length) out.push("", `${[...earlierBalances, b.total].map(n).join(" + ")} = ${rs([...earlierBalances, b.total].reduce((s, v) => s + v, 0))}`);
+  const adv = b.fromAdvance ?? 0;
+  const due = Math.round((b.total - adv) * 100) / 100;
+  if (adv > 0) out.push(`Paid from your advance ${rs(adv)}`, ...(due > 0 ? [`To pay ${rs(due)}`] : []));
+  // what they owe in all: earlier bills plus this one (left out when nothing of it is owed)
+  const parts = due > 0 ? [...earlierBalances, due] : earlierBalances;
+  if (parts.length > 1) out.push("", `${parts.map(n).join(" + ")} = ${rs(parts.reduce((s, v) => s + v, 0))}`);
+  else if (earlierBalances.length) out.push("", `Earlier balance ${rs(parts[0])}`);
   if (b.docNo) out.push(`(${b.docNo})`);
-  out.push("", "Please make payment");
+  const owed = due + earlierBalances.reduce((s, v) => s + v, 0);
+  if (owed > 0) out.push("", "Please make payment");
+  else out.push("", ...((b.advanceLeft ?? 0) > 0 ? [`Advance left for your next bill ${rs(b.advanceLeft!)}`] : []), "Nothing to pay. Thank you!");
   return out.join("\n");
 }
 

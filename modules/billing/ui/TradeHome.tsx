@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
-import { useSession } from "@/modules/identity/client";
-import { formatDayShort, todayIST, useI18n, useJson } from "@/modules/platform/client";
+import { useEffect, useState } from "react";
+import { useBusiness, useSession } from "@/modules/identity/client";
+import { APPROVALS_CHANGED, errorText, formatDateTime, formatDayShort, sendNow, todayIST, useI18n, useJson } from "@/modules/platform/client";
 import type { TradeHomeDTO, TradeSummaryDTO } from "../types";
 import type { Nav } from "./BillsScreen";
 import { LatePill } from "./Customers";
@@ -12,6 +12,8 @@ import { GradeBadge, Loading, moneyBtn, Pill, primaryBtn, qty, rs, type Setup } 
 export function TradeHome({ nav, setup }: { nav: Nav; setup: Setup | null }) {
   const { tr, locale, unitLabel } = useI18n();
   const { can } = useSession();
+  // with the approvals module on, requests are decided on the Approvals screen instead
+  const { ownerOks } = useBusiness();
   const { data, error } = useJson<TradeHomeDTO>(`/api/bills/home?r=${nav.rev}`);
   const [period, setPeriod] = useState<"today" | "month">("month");
   const today = todayIST();
@@ -35,6 +37,7 @@ export function TradeHome({ nav, setup }: { nav: Nav; setup: Setup | null }) {
       </div>
 
       {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{tr(error)}</p>}
+      {ownerOks && can("users.manage") && <WaitingForOk onDecided={nav.refresh} />}
       {!data || !s ? (
         <Loading />
       ) : (
@@ -158,5 +161,88 @@ function Tile({ label, value, note, tone }: { label: string; value: string; note
       <div className={`truncate text-xl font-semibold tabular-nums sm:text-2xl ${tone === "bad" ? "text-red-700" : tone === "good" ? "text-emerald-800" : "text-neutral-900"}`}>{value}</div>
       {note && <div className="text-xs leading-snug text-neutral-500">{note}</div>}
     </div>
+  );
+}
+
+interface Asked {
+  id: number;
+  title: string;
+  requestedByName: string;
+  requestedAt: string;
+  after: [string, string | number | null][] | null;
+}
+
+/** What the staff asked for and waits for the owner's OK (e.g. stock marked damaged). */
+function WaitingForOk({ onDecided }: { onDecided: () => void }) {
+  const { tr, locale, unitLabel } = useI18n();
+  const { data, reload } = useJson<{ requests: Asked[] }>("/api/approvals?box=todo");
+  const [busy, setBusy] = useState<number | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  // a new ask shows up while Home is open: every minute, when he comes back to the app, and when he taps the bell
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === "visible") void reload();
+    };
+    const timer = setInterval(again, 60_000);
+    window.addEventListener(APPROVALS_CHANGED, again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener(APPROVALS_CHANGED, again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [reload]);
+  const asked = data?.requests ?? [];
+  // an OK that could not go through (say the stock was sold meanwhile) says why, even once the list is empty
+  if (!asked.length && !err) return null;
+  async function decide(id: number, approve: boolean) {
+    setBusy(id);
+    setErr(null);
+    try {
+      const r = await sendNow<{ request: { status: string; error: string | null } }>(`/api/approvals/${id}/decide`, "POST", { approve, note: null });
+      if (r?.request.status === "failed") setErr(tr("It could not be done: {reason}", { reason: tr(r.request.error ?? "") }));
+      await reload();
+      window.dispatchEvent(new Event(APPROVALS_CHANGED));
+      onDecided();
+    } catch (e) {
+      setErr(tr(errorText(e)));
+    } finally {
+      setBusy(null);
+    }
+  }
+  const field = (a: Asked, k: string) => a.after?.find(([key]) => key === k)?.[1] ?? null;
+  return (
+    <section className="rounded-xl border border-amber-300 bg-amber-50" data-testid="home-asked">
+      {asked.length > 0 && <h2 className="border-b border-amber-200 px-4 py-2 text-sm font-semibold text-amber-900">{tr("Waiting for your OK")}</h2>}
+      <ul className="divide-y divide-amber-200">
+        {asked.map((a) => {
+          const product = field(a, "Product");
+          const reason = field(a, "Reason");
+          return (
+            <li key={a.id} className="flex flex-wrap items-center gap-3 px-4 py-3" data-testid={`asked-${a.id}`}>
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">
+                  {product !== null
+                    ? tr("{name} marked {qty} {product} as damaged / given free", { name: a.requestedByName, qty: `${field(a, "Quantity") ?? ""} ${unitLabel(String(field(a, "Unit") ?? ""))}`.trim(), product: String(product) })
+                    : tr(a.title)}
+                </span>
+                <span className="block text-xs text-neutral-600">
+                  {formatDateTime(a.requestedAt, locale)}
+                  {reason ? ` · ${reason}` : ""}
+                </span>
+              </span>
+              <button type="button" disabled={busy !== null} onClick={() => void decide(a.id, false)} className="rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm disabled:opacity-50" data-testid="asked-no">{tr("Not OK")}</button>
+              <button type="button" disabled={busy !== null} onClick={() => void decide(a.id, true)} className="rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50" data-testid="asked-ok">{tr("OK")}</button>
+            </li>
+          );
+        })}
+      </ul>
+      {err && (
+        <div className={`flex items-start gap-3 px-4 ${asked.length ? "pb-3" : "py-3"}`}>
+          <p role="alert" className="min-w-0 flex-1 text-sm text-red-700">{err}</p>
+          <button type="button" onClick={() => setErr(null)} className="shrink-0 text-sm text-neutral-600 underline" data-testid="asked-dismiss">{tr("OK")}</button>
+        </div>
+      )}
+    </section>
   );
 }

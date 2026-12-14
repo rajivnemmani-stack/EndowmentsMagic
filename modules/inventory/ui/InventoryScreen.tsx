@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type ItemDTO, type ItemType, type Masters, useMasters } from "@/modules/catalog/client";
-import { errorText, formatDay, formatDayShort, formatNumber, itemNames, msg as lit, QueuedOffline, send, todayIST, useDraft, useI18n, useJson } from "@/modules/platform/client";
+import { errorText, formatDay, formatDayShort, formatNumber, itemNames, msg as lit, QueuedOffline, send, sentForApproval, todayIST, useDraft, useI18n, useJson } from "@/modules/platform/client";
 import { daysLeft } from "../inventory-math";
 import Link from "next/link";
 import { RequirePermission, useBusiness, useSession } from "@/modules/identity/client";
@@ -116,8 +116,8 @@ function Inventory() {
         {isItemTab && can("inventory.move") && (
           <div className="mb-1.5 ml-auto flex gap-2">
             {tab === "finished_good" && trade ? (
-              // bought stock goes through Purchases, so its cost is kept for profit
-              <Link href="/purchases?tab=receipts" className="rounded bg-brand px-4 py-2 text-sm font-semibold text-white" data-testid="btn-bought">
+              // bought stock goes through Purchases, so its cost is kept for profit (the owner's part: staff stay out of money)
+              can("purchases.receive") && <Link href="/purchases?tab=receipts" className="rounded bg-brand px-4 py-2 text-sm font-semibold text-white" data-testid="btn-bought">
                 ＋ {tr("Stock bought")}
               </Link>
             ) : tab === "finished_good" ? (
@@ -246,11 +246,15 @@ function BatchTable({ data, itemType, onOpen }: { data: Masters; itemType: ItemT
   );
 }
 
-const rs = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const rs = (n: number) => {
+  const v = Math.round(n * 100) / 100;
+  return `${v < 0 ? "-" : ""}₹${Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+};
 
 /** A trader's stock: each product, how much he has, and what it cost him (owner only). */
 function PlainStockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]; data: Masters; itemType: ItemType; onOpen: (id: number) => void }) {
   const { lang, tr, unitLabel } = useI18n();
+  const canBuy = useSession().can("purchases.receive");
   const items = data.items.filter((i) => i.itemType === itemType && (i.active || rows.find((r) => r.itemId === i.id && r.onHand)));
   const byId = new Map(rows.map((r) => [r.itemId, r]));
   const showValue = rows.some((r) => r.value !== null);
@@ -271,11 +275,15 @@ function PlainStockTable({ rows, data, itemType, onOpen }: { rows: StockRowDTO[]
           const r = byId.get(it.id);
           return (
             <tr key={it.id} onClick={() => onOpen(it.id)} className="cursor-pointer hover:bg-neutral-50" data-testid={`stock-row-${it.name}`}>
-              <td className={`${td} font-medium`}>{itemNames(it, lang).primary}</td>
-              <td className={`${td} tabular whitespace-nowrap text-right font-semibold`} data-testid="on-hand">
+              <td className={`${td} font-medium`}>
+                {itemNames(it, lang).primary}
+                {/* billed more than the app knew of: it shows below zero until what was bought is entered */}
+                {r && r.onHand < 0 && <span className="block text-xs font-normal text-red-700" data-testid="stock-short">{canBuy ? tr("Sold more than was entered. Add what you bought.") : tr("Sold more than was entered. Tell the owner what came in.")}</span>}
+              </td>
+              <td className={`${td} tabular whitespace-nowrap text-right font-semibold ${r && r.onHand < 0 ? "text-red-700" : ""}`} data-testid="on-hand">
                 {r?.onHand ? formatNumber(r.onHand, 3) : <span className="font-normal text-neutral-400">0</span>} <span className="text-xs font-normal text-neutral-500">{unitLabel(it.unit)}</span>
               </td>
-              {showValue && <td className={`${td} tabular whitespace-nowrap text-right text-neutral-700`} data-testid="stock-value">{r?.value ? rs(r.value) : <span className="text-neutral-400">-</span>}</td>}
+              {showValue && <td className={`${td} tabular whitespace-nowrap text-right ${r?.value && r.value < 0 ? "text-red-700" : "text-neutral-700"}`} data-testid="stock-value">{r?.value ? rs(r.value) : <span className="text-neutral-400">-</span>}</td>}
             </tr>
           );
         })}
@@ -393,6 +401,11 @@ async function submitAction(tr: (text: string) => string, url: string, body: unk
       await onDone(tr("📶 No connection — saved on this computer. It will be recorded automatically when the internet is back."));
       return null;
     }
+    // a shop's staff: the owner says OK first (the app-wide "sent for approval" note says so)
+    if (sentForApproval(e)) {
+      await onDone("");
+      return null;
+    }
     return tr(errorText(e));
   }
 }
@@ -487,9 +500,11 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
   const filled = products.filter((p) => Number(row(p.id).qty) > 0);
   const missingCost = filled.filter((p) => row(p.id).cost.trim() === "");
   const value = filled.reduce((s, p) => s + Number(row(p.id).qty) * Number(row(p.id).cost || 0), 0);
-  const { data: past, reload: reloadPast } = useJson<{ entries: { docNo: string; date: string; products: string[]; value: number; undone: boolean; canUndo: boolean }[] }>("/api/inventory/opening");
-  async function undo(docNo: string) {
-    if (!window.confirm(tr("Take back this opening stock? Use this only if it was entered by mistake."))) return;
+  const { data: past, reload: reloadPast } = useJson<{ entries: { docNo: string; date: string; products: string[]; value: number; undone: boolean; canUndo: boolean; filledShort: boolean }[] }>("/api/inventory/opening");
+  async function undo(docNo: string, filledShort: boolean) {
+    const ask = tr("Take back this opening stock? Use this only if it was entered by mistake.");
+    // it covered sales made before it was entered: those show below zero again
+    if (!window.confirm(filledShort ? `${ask} ${tr("It covered sales made before it was entered: those show as below zero again until stock comes in.")}` : ask)) return;
     setErr(null);
     try {
       await send(`/api/inventory/opening/${encodeURIComponent(docNo)}/undo`, "POST", {}, `Undo opening stock ${docNo}`);
@@ -573,7 +588,7 @@ function OpeningStockDialog({ data, stock, onClose, onDone }: { data: Masters; s
                     <span className="block truncate text-xs text-neutral-500" title={e.products.map((n) => tr(n)).join(", ")}>{e.products.map((n) => tr(n)).join(", ")}</span>
                   </span>
                   <span className="tabular-nums">₹{formatNumber(e.value)}</span>
-                  {e.canUndo && <button type="button" onClick={() => void undo(e.docNo)} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="opening-undo">{tr("Undo")}</button>}
+                  {e.canUndo && <button type="button" onClick={() => void undo(e.docNo, e.filledShort)} className="text-xs text-neutral-500 underline hover:text-red-700" data-testid="opening-undo">{tr("Undo")}</button>}
                 </li>
               ))}
             </ul>
@@ -701,7 +716,11 @@ function ProduceDialog({ data, onClose, onDone }: { data: Masters; onClose: () =
 function IssueDialog({ data, itemType, stock, onClose, onDone }: { data: Masters; itemType: ItemType; stock: StockRowDTO[]; onClose: () => void; onDone: (t: string) => Promise<void> }) {
   const { tr, lang, unitLabel } = useI18n();
   const today = todayIST();
-  const { trade } = useBusiness();
+  const { trade, ownerOks } = useBusiness();
+  const { can } = useSession();
+  // in a shop only the owner takes stock out straight away; anyone else's goes to the owner for an OK
+  // (or, with the approvals module on, to the Approvals screen)
+  const asks = trade && !can("users.manage");
   // a trader takes stock out only when it is damaged or given free; he sells through bills
   const [draft, setF, clear] = useDraft(`issue.${itemType}`, { itemId: 0, qty: "", date: today, note: itemType === "finished_good" && !trade ? "Sold at counter" : "" });
   // (a draft saved before a trader's own wording may still hold the temple's default)
@@ -746,8 +765,9 @@ function IssueDialog({ data, itemType, stock, onClose, onDone }: { data: Masters
           </label>
         </div>
         <input value={f.note === "Sold at counter" ? tr(f.note) : f.note} onChange={(e) => setF({ ...f, note: e.target.value })} className={field} placeholder={trade ? tr("What happened, e.g. broken, given free (optional)") : tr("Reason / where it went (optional)")} />
+        {asks && <p className="text-sm text-neutral-600">{ownerOks ? tr("The owner sees this on their Home and says OK before the stock changes.") : tr("It goes for approval; the stock changes once it is approved.")}</p>}
         {err && <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
-        <button type="submit" disabled={busy || !f.itemId || !(Number(f.qty) > 0) || Number(f.qty) > available} className={big}>{tr("Take out of stock")}</button>
+        <button type="submit" disabled={busy || !f.itemId || !(Number(f.qty) > 0) || Number(f.qty) > available} className={big}>{asks ? (ownerOks ? tr("Send to the owner") : tr("Send for approval")) : tr("Take out of stock")}</button>
       </form>
     </Modal>
   );

@@ -96,7 +96,8 @@ export function BillsList({ nav, setup }: { nav: Nav; setup: Setup | null }) {
                     </div>
                     {b.status === "posted" && (
                       <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-neutral-600">
-                        {b.received > 0 && <span>{tr("Received {amount}", { amount: rs(b.received) })}</span>}
+                        {b.received > b.fromAdvance && <span>{tr("Received {amount}", { amount: rs(b.received - b.fromAdvance) })}</span>}
+                        {b.fromAdvance > 0 && <span>{tr("From their advance {amount}", { amount: rs(b.fromAdvance) })}</span>}
                         {b.balance > 0 && <span className="font-medium text-neutral-800">{tr("Balance {amount}", { amount: rs(b.balance) })}</span>}
                         {b.balance > 0 && <span>{tr("pay by {date}", { date: formatDayShort(b.dueDate, locale) })}</span>}
                         {b.promisedOn && b.balance > 0 && <span className="text-sky-800">{tr("promised {date}", { date: formatDayShort(b.promisedOn, locale) })}</span>}
@@ -120,7 +121,7 @@ export function BillSheet({ id, setup, nav, onClose }: { id: number; setup: Setu
   const { can, me } = useSession();
   const fail = useFailure();
   const today = todayIST();
-  const { data, error, reload } = useJson<{ bill: BillDTO; earlier: number[] }>(`/api/bills/${id}`);
+  const { data, error, reload } = useJson<{ bill: BillDTO; earlier: number[]; advanceLeft: number }>(`/api/bills/${id}`);
   const [mode, setMode] = useState<"pay" | "cancel" | "promise" | null>(null);
   const [note, setNote] = useState<Note>(null);
   const b = data?.bill;
@@ -134,7 +135,7 @@ export function BillSheet({ id, setup, nav, onClose }: { id: number; setup: Setu
   if (!b) return <Sheet title={tr("Bill")} onClose={onClose} testId="bill-sheet">{error ? <p role="alert" className="m-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{tr(error)}</p> : <Loading />}</Sheet>;
   const st = billState(b, today);
   const open = b.status === "posted" && b.balance > 0;
-  const share = () => whatsappText(billMessage({ lines: b.lines, total: b.total, docNo: b.docNo }, data.earlier), b.clientPhone ?? undefined);
+  const share = () => whatsappText(billMessage({ lines: b.lines, total: b.total, docNo: b.docNo, fromAdvance: b.fromAdvance, advanceLeft: data.advanceLeft }, data.earlier), b.clientPhone ?? undefined);
   const owedBefore = data.earlier.reduce((s, v) => s + v, 0);
 
   return (
@@ -191,7 +192,9 @@ export function BillSheet({ id, setup, nav, onClose }: { id: number; setup: Setu
 
         {b.status === "posted" && (
           <dl className="grid grid-cols-2 gap-y-1 rounded-xl bg-neutral-50 px-3 py-2.5 text-sm print:bg-white print:px-0">
-            <dt className="text-neutral-600">{tr("Received")}</dt><dd className="text-right tabular-nums">{rs(b.received)}</dd>
+            {b.received > b.fromAdvance && <><dt className="text-neutral-600">{tr("Received")}</dt><dd className="text-right tabular-nums">{rs(b.received - b.fromAdvance)}</dd></>}
+            {b.fromAdvance > 0 && <><dt className="text-neutral-600">{tr("From their advance")}</dt><dd className="text-right tabular-nums" data-testid="bill-from-advance">{rs(b.fromAdvance)}</dd></>}
+            {b.received === 0 && <><dt className="text-neutral-600">{tr("Received")}</dt><dd className="text-right tabular-nums">{rs(0)}</dd></>}
             <dt className="font-semibold">{tr("Balance on this bill")}</dt><dd className="text-right font-semibold tabular-nums" data-testid="bill-balance">{rs(b.balance)}</dd>
             {owedBefore > 0 && <><dt className="text-neutral-600">{tr("Earlier bills not paid")}</dt><dd className="text-right tabular-nums">{rs(owedBefore)}</dd></>}
             {owedBefore > 0 && <><dt className="font-semibold">{tr("Total owed")}</dt><dd className="text-right font-semibold tabular-nums">{rs(owedBefore + b.balance)}</dd></>}
@@ -217,7 +220,8 @@ export function BillSheet({ id, setup, nav, onClose }: { id: number; setup: Setu
             {open && can("payments.edit") && b.dueId !== null && <button type="button" onClick={() => { setNote(null); setMode("pay"); }} className={moneyBtn} data-testid="bill-pay">{tr("Money received for this bill")}</button>}
             {open && can("payments.edit") && b.dueId !== null && <button type="button" onClick={() => { setNote(null); setMode("promise"); }} className={secondaryBtn} data-testid="bill-promise">{tr("Promise date")}</button>}
             <button type="button" onClick={() => nav.go({ customer: b.clientId, bill: null })} className={secondaryBtn}>{tr("Customer account")}</button>
-            {b.status === "posted" && b.received === 0 && can("billing.edit") && (
+            {/* what their advance paid goes back to it; money paid for the bill itself keeps it */}
+            {b.status === "posted" && b.received === b.fromAdvance && can("billing.edit") && (
               <button type="button" onClick={() => { setNote(null); setMode("cancel"); }} className={`${secondaryBtn} border-red-200 text-red-700 hover:bg-red-50`} data-testid="bill-cancel">{tr("Cancel bill")}</button>
             )}
           </div>

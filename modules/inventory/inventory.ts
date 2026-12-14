@@ -121,7 +121,7 @@ const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("e
  * fix it, product by product: stock that came in after the bill's date means opening stock is
  * missing; otherwise it simply isn't there. One sentence per part, so each can be translated.
  */
-async function shortageError(db: Executor, orgId: number, short: { itemId: number; wanted: number; available: number }[], hint: string | "bill", date: string) {
+async function shortageError(db: Executor, orgId: number, short: { itemId: number; wanted: number; available: number }[], hint: string | "bill", date: string, canBuy = true) {
   const facts = new Map((await itemFacts(db, orgId, { ids: short.map((s) => s.itemId) })).map((f) => [f.id, f]));
   const bill = hint === "bill";
   const past = date < todayIST();
@@ -140,8 +140,9 @@ async function shortageError(db: Executor, orgId: number, short: { itemId: numbe
     // which of them are here today: for those, the stock he had back then was never entered
     const now = past ? await allocate(db, orgId, short.map((s) => ({ itemId: s.itemId, qty: s.wanted })), todayIST()) : [];
     const cameLater = short.filter((s) => now.find((n) => n.itemId === s.itemId && n.available >= n.wanted));
-    if (cameLater.length) tips.push(`If you already had it on ${day}, add it under Stock → Opening stock, dated ${day} or earlier.`);
-    if (cameLater.length < short.length) tips.push("Lower the quantity, or first add what you bought under Purchases → Stock bought.");
+    // staff don't enter stock: they ask the owner
+    if (cameLater.length) tips.push(canBuy ? `If you already had it on ${day}, add it under Stock → Opening stock, dated ${day} or earlier.` : `If it was there on ${day}, ask the owner to add it as opening stock.`);
+    if (cameLater.length < short.length) tips.push(canBuy ? "Lower the quantity, or first add what you bought under Purchases → Stock bought." : "Lower the quantity, or ask the owner to add what was bought.");
   } else if (hint) tips.push(hint);
   return new ApiError(422, "shortage", [...lines, ...tips].join(" "));
 }
@@ -194,7 +195,71 @@ export async function stockIn(
   await lockItems(tx, [it.id]);
   const lot = await newLot(tx, me, it, { receivedOn: input.date, storageId: input.storageId, lotNo: input.lotNo, expiryDate: input.expiryDate, unitCost: input.unitCost });
   await insertMoves(tx, me, [{ lotId: lot.id, itemId: it.id, type: "receipt", qty: input.qty, date: input.date, doc: input.doc, note: input.note }]);
+  await coverShort(tx, me, [it.id], input.date);
   return { lotId: lot.id, lotNo: lot.lotNo };
+}
+
+/**
+ * Stock that arrives (bought, put back, counted up) first covers what was sold before it was
+ * entered (a shop that billed more than the app knew of): each short batch is filled from the
+ * usable batches, earliest expiry first. The goods were costed at the expected cost when sold;
+ * the difference to what they really cost goes to the cost of goods.
+ *
+ * Each fill is its own document, "CV-<short batch>-<n>" (one per batch it comes from), so it can be
+ * undone exactly when the bill that sold short is cancelled (uncoverShort).
+ */
+async function coverShort(tx: Tx, me: Actor, itemIds: number[], date: string) {
+  const ids = [...new Set(itemIds)];
+  if (!ids.length) return;
+  const lots = await lotBalances(tx, me.orgId, ids);
+  for (const itemId of ids) {
+    const short = lots.filter((l) => l.itemId === itemId && l.balance < 0).sort((a, b) => a.receivedOn.localeCompare(b.receivedOn) || a.id - b.id);
+    if (!short.length) continue;
+    const usable = lots
+      .filter((l) => l.itemId === itemId && l.balance > 0)
+      .sort((a, b) => (a.expiryDate ?? "9999").localeCompare(b.expiryDate ?? "9999") || a.receivedOn.localeCompare(b.receivedOn) || a.id - b.id);
+    for (const s of short) {
+      let need = q3(-s.balance);
+      const [{ n }] = await tx
+        .select({ n: sql<number>`count(distinct ${stockMoves.docNo})` })
+        .from(stockMoves)
+        .where(and(eq(stockMoves.orgId, me.orgId), like(stockMoves.docNo, `CV-${s.id}-%`), sql`${stockMoves.docNo} not like '%-U'`));
+      let next = Number(n) + 1;
+      // one fill per batch it comes from, dated the day both were there; goods already expired that day can't fill it
+      for (const u of usable) {
+        if (need <= 0) break;
+        if (u.balance <= 0) continue;
+        const when = [date, s.receivedOn, u.receivedOn].sort().at(-1)!;
+        if (isExpired(u.expiryDate, when)) continue;
+        const x = q3(Math.min(need, u.balance));
+        u.balance = q3(u.balance - x);
+        need = q3(need - x);
+        const doc = `CV-${s.id}-${next++}`;
+        await insertMoves(tx, me, [
+          { lotId: u.id, itemId, type: "adjustment", qty: -x, date: when, doc, note: "Covers stock sold before it was entered" },
+          { lotId: s.id, itemId, type: "adjustment", qty: x, date: when, doc, note: "Covered by stock that came in" },
+        ]);
+        await publishMaterialsOut(tx, me, doc, when, "sale");
+      }
+    }
+  }
+}
+
+/** Undo the fills of the short batches a document made (its bill is being cancelled). */
+async function uncoverShort(tx: Tx, me: Actor, doc: string, date: string) {
+  const shortLots = (await tx.select({ id: stockLots.id }).from(stockLots).where(and(eq(stockLots.orgId, me.orgId), eq(stockLots.lotNo, `SHORT-${doc}`.slice(0, 40))))).map((l) => l.id);
+  for (const lotId of shortLots) {
+    const docs = (await tx.selectDistinct({ doc: stockMoves.docNo }).from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), eq(stockMoves.lotId, lotId), like(stockMoves.docNo, `CV-${lotId}-%`)))).map((d) => d.doc);
+    for (const d of docs.filter((x) => !x.endsWith("-U") && !docs.includes(`${x}-U`))) await reverseCover(tx, me, d, date, "Bill cancelled: back to the batch it came from");
+  }
+}
+
+/** Undo one fill (CV-...): the goods go back to the batch they came from, and its cost difference is reversed. */
+async function reverseCover(tx: Tx, me: Actor, doc: string, date: string, note: string) {
+  const moves = await tx.select().from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), eq(stockMoves.docNo, doc)));
+  const undo = `${doc}-U`;
+  await insertMoves(tx, me, moves.map((m) => ({ lotId: m.lotId, itemId: m.itemId, type: "adjustment" as const, qty: -Number(m.qty), date, doc: undo, note })));
+  await publishMaterialsOut(tx, me, undo, date, "sale");
 }
 
 /** Usable (unexpired) stock that could cover each line on a date — nothing is changed. */
@@ -206,7 +271,8 @@ export async function availability(db: Executor, orgId: number, lines: { itemId:
 export async function usableStock(db: Executor, orgId: number, itemIds: number[]): Promise<Map<number, number>> {
   const today = todayIST();
   const out = new Map<number, number>();
-  for (const l of await lotBalances(db, orgId, itemIds)) if (l.balance > 0 && !isExpired(l.expiryDate, today)) out.set(l.itemId, q3((out.get(l.itemId) ?? 0) + l.balance));
+  // a short batch (sold before it was entered) counts against it
+  for (const l of await lotBalances(db, orgId, itemIds)) if (l.balance < 0 || !isExpired(l.expiryDate, today)) out.set(l.itemId, q3((out.get(l.itemId) ?? 0) + l.balance));
   return out;
 }
 
@@ -214,15 +280,43 @@ export async function usableStock(db: Executor, orgId: number, itemIds: number[]
 export async function stockOut(
   tx: Tx,
   me: Actor,
-  input: { lines: { itemId: number; qty: number }[]; date: string; doc: string; note: string; shortageHint?: string | "bill"; reason?: "issue" | "sale" },
-) {
+  input: { lines: { itemId: number; qty: number }[]; date: string; doc: string; note: string; shortageHint?: string | "bill"; reason?: "issue" | "sale"; allowShort?: boolean },
+): Promise<{ short: { itemId: number; name: string; unit: string; had: number; wanted: number }[] }> {
   assertNotFuture(input.date);
   await lockItems(tx, input.lines.map((l) => l.itemId));
   const plan = await allocate(tx, me.orgId, input.lines, input.date);
   const short = plan.filter((p) => p.available < p.wanted);
-  if (short.length) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "", input.date);
+  // in a shop, staff (who don't enter stock) are told to ask the owner
+  const canBuy = businessKind(me.tenant.modules) !== "trade" || me.permissions.has("purchases.receive");
+  if (short.length && !input.allowShort) throw await shortageError(tx, me.orgId, short, input.shortageHint ?? "", input.date, canBuy);
   await insertMoves(tx, me, plan.flatMap((p) => p.allocations.map((a) => ({ lotId: a.lotId, itemId: p.itemId, type: "issue" as const, qty: -a.qty, date: input.date, doc: input.doc, note: input.note }))));
+  // sold more than the app knew of (a shop that doesn't always know its stock): the rest comes out
+  // of a short batch at the expected cost, so profit stays right; stock shows below zero until what
+  // was bought is entered (which then fills it, see coverShortSales)
+  const out: { itemId: number; name: string; unit: string; had: number; wanted: number }[] = [];
+  for (const p of short) {
+    const it = await getItem(tx, me.orgId, p.itemId);
+    const facts = (await itemFacts(tx, me.orgId, { ids: [p.itemId] }))[0];
+    const lot = await newLot(tx, me, it, { receivedOn: input.date, lotNo: `SHORT-${input.doc}`.slice(0, 40), unitCost: await expectedCost(tx, me.orgId, p.itemId, it.purchasePrice) });
+    await insertMoves(tx, me, [{ lotId: lot.id, itemId: p.itemId, type: "issue", qty: -q3(p.wanted - p.available), date: input.date, doc: input.doc, note: `${input.note} (more than was in stock)` }]);
+    out.push({ itemId: p.itemId, name: it.name, unit: facts?.unit ?? "", had: p.available, wanted: p.wanted });
+  }
   await publishMaterialsOut(tx, me, input.doc, input.date, input.reason ?? "issue");
+  // a back-dated bill can be short on its day while later stock is already here: that fills it now
+  if (out.length) await coverShort(tx, me, out.map((o) => o.itemId), todayIST());
+  return { short: out };
+}
+
+/** What one unit is expected to cost: its cost price, else what the last batch cost, else nothing. */
+async function expectedCost(db: Executor, orgId: number, itemId: number, purchasePrice: string | null): Promise<number> {
+  if (purchasePrice !== null) return Number(purchasePrice);
+  const [last] = await db
+    .select({ cost: stockLots.unitCost })
+    .from(stockLots)
+    .where(and(eq(stockLots.orgId, orgId), eq(stockLots.itemId, itemId), sql`${stockLots.unitCost} is not null`))
+    .orderBy(desc(stockLots.receivedOn), desc(stockLots.id))
+    .limit(1);
+  return last ? Number(last.cost) : 0;
 }
 
 /** Undo what a document (and any earlier put-backs of it) did, as a new document `${doc}-R<n>`. */
@@ -232,10 +326,15 @@ export async function putBack(tx: Tx, me: Actor, input: { doc: string; attempt: 
     .from(stockMoves)
     .where(and(eq(stockMoves.orgId, me.orgId), or(eq(stockMoves.docNo, input.doc), like(stockMoves.docNo, `${input.doc}-R%`))))
     .groupBy(stockMoves.lotId, stockMoves.itemId);
-  await lockItems(tx, [...new Set(net.map((r) => r.itemId))]);
+  const items = [...new Set(net.map((r) => r.itemId))];
+  await lockItems(tx, items);
+  // what was sold short and later filled goes back to the batch that filled it, at its own cost
+  await uncoverShort(tx, me, input.doc, input.date);
   const doc = `${input.doc}-R${input.attempt}`;
   await insertMoves(tx, me, net.filter((r) => Number(r.qty) !== 0).map((r) => ({ lotId: r.lotId, itemId: r.itemId, type: "issue" as const, qty: -Number(r.qty), date: input.date, doc, note: input.note })));
   await publishMaterialsOut(tx, me, doc, input.date, input.reason ?? "issue");
+  // stock put back fills anything else sold short
+  await coverShort(tx, me, items, input.date);
 }
 
 /** Any stock movement of these items with decimals? (see catalog FractionalQuantityCheck) */
@@ -280,7 +379,7 @@ export async function addOpeningStock(tx: Tx, me: Actor, input: z.infer<typeof O
 }
 
 /** Opening stock entered so far, newest first: what it was and whether it can still be undone. */
-export async function listOpeningStock(orgId: number): Promise<{ docNo: string; date: string; products: string[]; value: number; undone: boolean; canUndo: boolean }[]> {
+export async function listOpeningStock(orgId: number): Promise<{ docNo: string; date: string; products: string[]; value: number; undone: boolean; canUndo: boolean; filledShort: boolean }[]> {
   const db = await getDb();
   const rows = await db
     .select({ docNo: stockMoves.docNo, lotId: stockMoves.lotId, itemId: stockMoves.itemId, date: stockMoves.moveDate, qty: stockMoves.qty, cost: stockLots.unitCost })
@@ -291,9 +390,16 @@ export async function listOpeningStock(orgId: number): Promise<{ docNo: string; 
   // a lot is "used" once anything other than its opening entry (or the undo of it) moved it
   const used = new Set(
     lotIds.length
-      ? (await db.select({ lotId: stockMoves.lotId }).from(stockMoves).where(and(eq(stockMoves.orgId, orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} not like 'OPN-%'`))).map((r) => r.lotId)
+      ? // filling an earlier short sale (CV-...) doesn't count: undoing the opening stock unwinds it
+        (await db.select({ lotId: stockMoves.lotId }).from(stockMoves).where(and(eq(stockMoves.orgId, orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} not like 'OPN-%'`, sql`${stockMoves.docNo} not like 'CV-%'`))).map((r) => r.lotId)
       : [],
   );
+  // lots that filled sales made before they were entered (and not unwound): undoing says so first
+  const fills = lotIds.length
+    ? (await db.select({ lotId: stockMoves.lotId, doc: stockMoves.docNo }).from(stockMoves).where(and(eq(stockMoves.orgId, orgId), inArray(stockMoves.lotId, lotIds), like(stockMoves.docNo, "CV-%"))))
+    : [];
+  const fillDocs = new Set(fills.map((f) => f.doc));
+  const filled = new Set(fills.filter((f) => !f.doc.endsWith("-U") && !fillDocs.has(`${f.doc}-U`)).map((f) => f.lotId));
   const nameOf = await itemNames(db, orgId, [...new Set(rows.map((r) => r.itemId))]);
   const docs = new Map<string, { docNo: string; date: string; lots: Set<number>; items: Set<number>; value: number; undone: boolean }>();
   for (const r of rows) {
@@ -308,7 +414,7 @@ export async function listOpeningStock(orgId: number): Promise<{ docNo: string; 
     docs.set(base, d);
   }
   return [...docs.values()]
-    .map((d) => ({ docNo: d.docNo, date: d.date, products: [...d.items].map((i) => nameOf.get(i) ?? "?").sort(), value: d.value, undone: d.undone, canUndo: !d.undone && ![...d.lots].some((l) => used.has(l)) }))
+    .map((d) => ({ docNo: d.docNo, date: d.date, products: [...d.items].map((i) => nameOf.get(i) ?? "?").sort(), value: d.value, undone: d.undone, canUndo: !d.undone && ![...d.lots].some((l) => used.has(l)), filledShort: !d.undone && [...d.lots].some((l) => filled.has(l)) }))
     .sort((a, b) => (a.docNo < b.docNo ? 1 : -1));
 }
 
@@ -321,12 +427,23 @@ export async function undoOpeningStock(tx: Tx, me: Actor, docNo: string): Promis
   const moves = await tx.select().from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), or(eq(stockMoves.docNo, docNo), like(stockMoves.docNo, `${docNo}-R%`))));
   if (!moves.some((m) => m.docNo === docNo)) throw new ApiError(404, "not_found", "Opening stock not found");
   if (moves.some((m) => m.docNo !== docNo)) throw new ApiError(409, "already_undone", "This opening stock was already undone");
-  await lockItems(tx, [...new Set(moves.map((m) => m.itemId))]);
+  const items = [...new Set(moves.map((m) => m.itemId))];
+  await lockItems(tx, items);
   const lotIds = moves.map((m) => m.lotId);
-  const [other] = await tx.select({ id: stockMoves.id }).from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} <> ${docNo}`)).limit(1);
+  const [other] = await tx
+    .select({ id: stockMoves.id })
+    .from(stockMoves)
+    .where(and(eq(stockMoves.orgId, me.orgId), inArray(stockMoves.lotId, lotIds), sql`${stockMoves.docNo} <> ${docNo}`, sql`${stockMoves.docNo} not like 'CV-%'`))
+    .limit(1);
   if (other) throw new ApiError(409, "used", "Some of this stock was already sold or moved, so it can't be undone. Correct the count on the Stock screen instead.");
+  // it filled sales made before it was entered: those go back to being short
+  const today = todayIST();
+  const fills = (await tx.selectDistinct({ doc: stockMoves.docNo }).from(stockMoves).where(and(eq(stockMoves.orgId, me.orgId), inArray(stockMoves.lotId, lotIds), like(stockMoves.docNo, "CV-%")))).map((d) => d.doc);
+  for (const d of fills.filter((x) => !x.endsWith("-U") && !fills.includes(`${x}-U`))) await reverseCover(tx, me, d, today, "Opening stock undone: sold before it was entered again");
   await insertMoves(tx, me, moves.map((m) => ({ lotId: m.lotId, itemId: m.itemId, type: "receipt" as const, qty: -Number(m.qty), date: m.moveDate, doc: `${docNo}-R1`, note: "Opening stock undone" })));
   await publish(tx, me, { type: "inventory.opening_stock_undone", ref: docNo });
+  // other stock there may fill them instead
+  await coverShort(tx, me, items, today);
 }
 
 /** Stock in from the Inventory screen (opening stock, quick receipt). */
@@ -370,6 +487,7 @@ export async function produce(tx: Tx, me: Actor, input: z.infer<typeof ProduceIn
     ...alloc.flatMap((a) => a.allocations.map((x) => ({ lotId: x.lotId, itemId: a.itemId, type: "consumption" as const, qty: -x.qty, date: input.date, doc, bomId }))),
   ]);
   await publishMaterialsOut(tx, me, doc, input.date, "production");
+  await coverShort(tx, me, [product.id], input.date);
   return { docNo: doc, lotNo: lot.lotNo };
 }
 
@@ -391,6 +509,7 @@ export async function adjust(tx: Tx, me: Actor, input: z.infer<typeof AdjustInpu
   const doc = await nextDocNo(tx, me.orgId, "ADJ", today);
   await insertMoves(tx, me, [{ lotId: lot.id, itemId: lot.itemId, type: "adjustment", qty: input.qty, date: today, doc, note: input.reason }]);
   await publishMaterialsOut(tx, me, doc, today, "count");
+  if (input.qty > 0) await coverShort(tx, me, [lot.itemId], today);
   return { docNo: doc };
 }
 
@@ -427,6 +546,11 @@ export async function stockOverview(me: Actor, type: ItemType): Promise<StockRow
     const win = soonWindow(it.shelfLifeDays);
     let onHand = 0, soon = 0, expired = 0, value = 0;
     let next: string | null = null;
+    // sold before it was entered: stock shows below zero (and its expected cost off the worth)
+    for (const l of lots.filter((x) => x.itemId === it.id && x.balance < 0)) {
+      onHand += l.balance;
+      value += l.balance * Number(l.unitCost ?? 0);
+    }
     for (const l of mine) {
       if (isExpired(l.expiryDate, today)) expired += l.balance;
       else {

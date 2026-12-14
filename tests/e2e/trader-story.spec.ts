@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { addDays, todayIST } from "@/modules/platform/dates";
-import { actAs, getJson } from "@/tests/e2e/helpers";
+import { appStatus, actAs, getJson } from "@/tests/e2e/helpers";
 
 /**
  * His real story, in order, on a brand-new shop, through the screens: the 20 cases the owner
@@ -42,7 +42,11 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
   const month = today.slice(0, 7);
   const profit = async () => {
     const rows: { line: string; amount: number }[] = (await getJson(r, `/api/reports/trade-profit?kind=month&period=${month}`)).rows;
-    const v = (l: string) => rows.find((x) => x.line === l)?.amount ?? 0;
+    const v = (l: string) => {
+    const row = rows.find((x) => x.line === l);
+    expect(row, `the "${l}" line`).toBeDefined();
+    return row!.amount;
+  };
     return { sales: v("Sales"), cost: v("Cost of the goods sold") };
   };
   const sheet = page.getByTestId("customer-sheet");
@@ -192,11 +196,12 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
     await shot(page, "refused-before-stock");
   });
 
-  await test.step("9. more than he has: 2000 Rose water; it says only 976 are there", async () => {
+  await test.step("9. more than he has: 2000 Rose water; it warns only 976 are there, and he can still save if he has them", async () => {
     await newBill(shop, [[ROSE, "2000"]]);
     await nb.getByTestId("bill-save").click();
-    await expect(nb).toContainText(`Only 976 pcs of ${ROSE} in stock (the bill has 2,000).`);
-    await shot(page, "refused-too-many");
+    await expect(nb.getByTestId("bill-short")).toContainText(`Only 976 pcs of ${ROSE} in stock (the bill has 2,000).`);
+    await expect(nb.getByTestId("bill-save-anyway")).toBeVisible();
+    await shot(page, "warned-too-many");
   });
 
   await test.step("10. a size with none left can't be billed", async () => {
@@ -290,12 +295,12 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
     await expect(sheet.getByTestId("customer-balance")).toHaveText("₹880");
   });
 
-  await test.step("15. paying more than he owes (₹5,000 of ₹880) is flagged at once and Save waits", async () => {
+  await test.step("15. paying more than he owes (₹5,000 of ₹880): the ₹4,120 extra is shown as kept for his next bill", async () => {
     await sheet.getByTestId("customer-money").click();
     const rm = page.getByTestId("receive-money");
     await rm.locator('input[name="receiveAmount"]').fill("5000");
-    await expect(rm.getByTestId("receive-too-much")).toHaveText("That is more than they owe (₹880). Enter up to ₹880.");
-    await expect(rm.getByTestId("receive-save")).toBeDisabled();
+    await expect(rm.getByTestId("receive-advance")).toHaveText("That is ₹4,120 more than they owe (₹880). The ₹4,120 is kept as their advance, for their next bill.");
+    await expect(rm.getByTestId("receive-save")).toBeEnabled();
     await shot(page, "overpay");
   });
 
@@ -349,7 +354,7 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
     await f.getByPlaceholder("What happened, e.g. broken, given free (optional)").fill("broken bottles");
     await shot(page, "damaged");
     await f.getByRole("button", { name: "Take out of stock" }).click();
-    await expect(page.getByRole("status")).toHaveText(`✓ 3 pcs ${ROSE} taken out of stock.`);
+    await expect(appStatus(page)).toHaveText(`✓ 3 pcs ${ROSE} taken out of stock.`);
     expect(await onHand(ROSE)).toBe(stock0 - 3);
     const rows: { line: string; amount: number }[] = (await getJson(r, `/api/reports/trade-profit?kind=month&period=${month}`)).rows;
     const after = await profit();
@@ -416,6 +421,8 @@ test("trader story: products in sizes, the past, his bill, part payment, profit,
     await expect(page.getByTestId("home-vendors-owed")).toHaveCount(0);
     await shot(page, "staff-home");
     expect((await page.request.get(`/api/reports/trade-profit?kind=month&period=${month}`)).status()).toBe(403);
+    // no stock bought (what things cost is the owner's)
+    expect((await page.request.get("/api/purchases/receipts")).status()).toBe(403);
     await newBill(shop, [[ROSE, "1"]]);
     await nb.getByTestId("bill-save").click();
     await expect(bill.getByTestId("bill-balance")).toHaveText("₹30");

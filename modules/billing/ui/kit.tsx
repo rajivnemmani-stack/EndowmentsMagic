@@ -31,7 +31,11 @@ export interface Product {
 }
 
 /** ₹5,520 (paise only when there are any). */
-export const rs = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(Math.round(n * 100) / 100) ? 0 : 2, maximumFractionDigits: 2 })}`;
+/** ₹1,560 / ₹12.50; below zero as -₹100 */
+export const rs = (n: number) => {
+  const v = Math.round(n * 100) / 100;
+  return `${v < 0 ? "-" : ""}₹${Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}`;
+};
 /** 12.5 → "12.5", 10 → "10" */
 export const qty = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 

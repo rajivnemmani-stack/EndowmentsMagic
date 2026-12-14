@@ -2,8 +2,8 @@
 import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 import { useApprovalSummary } from "@/modules/approvals/client";
-import { useSession } from "@/modules/identity/client";
-import { formatDateTime, useI18n } from "@/modules/platform/client";
+import { useBusiness, useSession } from "@/modules/identity/client";
+import { APPROVALS_CHANGED, formatDateTime, useI18n } from "@/modules/platform/client";
 import { useDismiss } from "./useDismiss";
 
 /**
@@ -13,17 +13,29 @@ import { useDismiss } from "./useDismiss";
 export function ApprovalBell() {
   const { t, tr, locale } = useI18n();
   const { me, can } = useSession();
+  // a shop has no approvals screen: its owner says OK on Home, and staff see the answer here
+  const { ownerOks: shop } = useBusiness();
   const s = useApprovalSummary(!!me);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useDismiss(ref, open, close);
   if (!me) return null;
-  const decider = can("approvals.decide");
+  // as the server decides: a shop's owner only when it has no approvals module
+  const decider = can("approvals.decide") || (shop && can("users.manage"));
   const attention = (s?.toDecide ?? 0) + (s?.decided ?? 0);
+  const toggle = () => {
+    // in a shop, staff read the owner's answers right here: opening the bell is seeing them
+    if (!open && shop && !decider && s?.decided)
+      void fetch("/api/approvals/seen", { method: "POST" })
+        .then((r) => r.ok && window.dispatchEvent(new Event(APPROVALS_CHANGED)))
+        .catch(() => null);
+    setOpen((v) => !v);
+  };
+  const where = (id: number) => (shop ? "/bills" : `/approvals?box=${decider ? "todo" : "mine"}&open=${id}`);
   return (
     <div className="relative" ref={ref}>
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open} data-testid="ap-bell"
+      <button type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} data-testid="ap-bell"
         aria-label={`${t("apBell")}${attention ? ` (${attention})` : ""}`} title={t("apBell")}
         className="relative rounded-full p-1.5 hover:bg-white/15">
         <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -48,20 +60,30 @@ export function ApprovalBell() {
               <b>{t("apMine")}</b>: {tr("{n} waiting", { n: s?.waiting ?? 0 })}{s?.decided ? `, ${tr("{n} decided (new)", { n: s.decided })}` : ""}
             </div>
           )}
-          {s?.latest.map((l) => (
-            <Link key={l.id} role="menuitem" href={`/approvals?box=${decider ? "todo" : "mine"}&open=${l.id}`} onClick={close}
-              className="block border-b border-neutral-50 px-3 py-2 hover:bg-orange-50">
-              <span className="block truncate">{tr(l.title)}</span>
-              <span className="block text-xs text-neutral-500">
-                #{l.id} · {l.requestedByName} · {formatDateTime(l.requestedAt, locale)}
-                {me.entities.length > 1 && <> · {tr(l.entityName)}</>}
-                {!decider && <> · {t(`st_${l.status}`)}</>}
-              </span>
+          {s?.latest.map((l) => {
+            const body = (
+              <>
+                <span className="block truncate">{tr(l.title)}</span>
+                <span className="block text-xs text-neutral-500">
+                  #{l.id} · {l.requestedByName} · {formatDateTime(l.requestedAt, locale)}
+                  {me.entities.length > 1 && <> · {tr(l.entityName)}</>}
+                  {!decider && <> · {t(`st_${l.status}`)}</>}
+                </span>
+              </>
+            );
+            return shop && !decider ? (
+              <div key={l.id} role="menuitem" className="border-b border-neutral-50 px-3 py-2" data-testid={`ap-item-${l.id}`}>{body}</div>
+            ) : (
+              <Link key={l.id} role="menuitem" href={where(l.id)} onClick={() => { close(); if (shop) window.dispatchEvent(new Event(APPROVALS_CHANGED)); }} className="block border-b border-neutral-50 px-3 py-2 hover:bg-orange-50" data-testid={`ap-item-${l.id}`}>
+                {body}
+              </Link>
+            );
+          })}
+          {!shop && (
+            <Link role="menuitem" href="/approvals" onClick={close} className="block bg-neutral-50 px-3 py-2 text-center font-semibold text-brand hover:bg-orange-50">
+              {t("navApprovals")} →
             </Link>
-          ))}
-          <Link role="menuitem" href="/approvals" onClick={close} className="block bg-neutral-50 px-3 py-2 text-center font-semibold text-brand hover:bg-orange-50">
-            {t("navApprovals")} →
-          </Link>
+          )}
         </div>
       )}
     </div>

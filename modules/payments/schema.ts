@@ -59,6 +59,47 @@ export const dues = pgTable(
   ],
 );
 
+// ---------------- customer advances ----------------
+/**
+ * Money a customer paid beyond what they owed: kept for them and used up by their next bills
+ * (oldest advance first). In the books it is a receipt on the customer's account (Dr cash,
+ * Cr customer), so their account shows it in their favour until a bill uses it.
+ */
+export const customerAdvances = pgTable(
+  "customer_advances",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id")
+      .notNull()
+      .references(() => organizations.id),
+    clientId: integer("client_id")
+      .notNull()
+      .references(() => clients.id),
+    /** ADV-2026-0001 */
+    docNo: varchar("doc_no", { length: 40 }).notNull(),
+    receivedOn: date("received_on").notNull(),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    /** how much later bills have used */
+    used: numeric("used", { precision: 14, scale: 2 }).notNull().default("0"),
+    cashAccountId: integer("cash_account_id")
+      .notNull()
+      .references(() => accounts.id),
+    voucherId: integer("voucher_id")
+      .notNull()
+      .references(() => vouchers.id),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** undone (typed by mistake, before any bill used it): its receipt is reversed; never deleted */
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelledBy: text("cancelled_by"),
+  },
+  (t) => [
+    uniqueIndex("advances_org_doc_uq").on(t.orgId, t.docNo),
+    index("advances_client_idx").on(t.orgId, t.clientId),
+    check("advance_amounts", sql`${t.amount} > 0 and ${t.used} >= 0 and ${t.used} <= ${t.amount}`),
+  ],
+);
+
 /** Money paid / received against a due (part or full). */
 export const duePayments = pgTable(
   "due_payments",
@@ -77,6 +118,8 @@ export const duePayments = pgTable(
       .references(() => vouchers.id),
     /** cheque / UPI reference */
     instrumentRef: varchar("instrument_ref", { length: 60 }),
+    /** paid out of the customer's advance (its receipt was booked when the advance came in) */
+    advanceId: integer("advance_id").references(() => customerAdvances.id),
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

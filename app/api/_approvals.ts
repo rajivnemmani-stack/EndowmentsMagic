@@ -14,6 +14,7 @@ import { AccountInput, listAccounts, listVouchers, lockedUpTo, reverse, saveAcco
 import { getDay, reopenDay } from "@/modules/sales";
 import { getSheetById, reopenSheet } from "@/modules/planning";
 import { getPo, poAction, PoInput, updatePo } from "@/modules/procurement";
+import { IssueInput, issue } from "@/modules/inventory";
 import { FRACTIONAL_CHECKS, RECIPE_RUNS } from "./_ports";
 
 /**
@@ -315,7 +316,9 @@ const dueCancel = defineAction({
   reasonRequired: true,
   describe: async (me, p) => {
     const { d, snap } = await dueSnap(me, p.id);
-    if (d.paid > 0) throw new ApiError(409, "has_payments", "Money was already paid against this due, so it can't be cancelled");
+    // what a customer's advance paid goes back to the advance; only money paid against it blocks
+    const paidInMoney = d.payments.filter((x) => !x.fromAdvance).reduce((t, x) => t + x.amount, 0);
+    if (paidInMoney > 0) throw new ApiError(409, "has_payments", "Money was already paid against this due, so it can't be cancelled");
     return { title: `Cancel due ${d.docNo} (${d.partyName}, ${formatRupees(d.amount)}) — its entry is reversed`, ref: `due:${p.id}`, before: snap, after: { ...snap, Status: "cancelled" } };
   },
   apply: async (me, p) => (await getDb()).transaction((tx) => cancelDue(tx, me, p.id, p.reason)),
@@ -563,7 +566,33 @@ const poStatus = defineAction({
   apply: async (me, p) => ({ order: await poAction(me, p.id, p.action) }),
 });
 
+// ---------------- stock ----------------
+
+/**
+ * A shop's staff mark stock damaged or given free: it waits for the owner's OK (the owner's own
+ * apply at once). Who asked is kept on the stock entry.
+ */
+/** who asked: their name to show, and their (unique) username to tell them apart from whoever applies it */
+const Damaged = IssueInput.extend({ by: z.string().max(80), byUser: z.string().max(80) });
+const stockDamaged = defineAction({
+  code: "inventory.damaged",
+  operation: "other",
+  permission: "inventory.move",
+  schema: Damaged,
+  ownerAsks: true,
+  describe: async (me, p) => {
+    const it = (await itemsForAdmin(me)).items.find((i) => i.id === p.itemId) ?? notFound("Product");
+    const qty = `${p.qty} ${it.unit}`;
+    // nothing is "before": stock moves all day, and the entry is new
+    // a double tap is caught by its request key; two real reports of the same amount both wait
+    return { title: `Damaged / given free: ${qty} ${it.name}`, ref: null, before: null, after: { Product: it.name, Quantity: p.qty, Unit: it.unit, Date: p.date, Reason: p.note ?? null, "Asked by": p.by } };
+  },
+  apply: async (me, p) =>
+    (await getDb()).transaction((tx) => issue(tx, me, { itemId: p.itemId, qty: p.qty, date: p.date, note: [p.note, p.byUser !== me.username ? `asked by ${p.by}` : null].filter(Boolean).join(" - ") || null })),
+});
+
 export const CONTROLLED = {
+  stockDamaged,
   productSave,
   itemCreate,
   itemUpdate,
